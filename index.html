@@ -2540,6 +2540,29 @@
       renderer.toneMappingExposure = 1.08;
       container.appendChild(renderer.domElement);
 
+      // ------------------------------------------------------------------
+      // WebGL 上下文丢失保命：手机上内存吃紧（24MB wasm + 64 套着色器 +
+      // 彩带粒子）时 GL 上下文会被驱动回收，原本的表现就是整页白屏且永不恢复。
+      // 这里 preventDefault() 让浏览器有机会把上下文还回来，
+      // 并在 restored 时重建尺寸、把画质降一档，避免刚恢复又被打爆。
+      // ------------------------------------------------------------------
+      let glContextLost = false;
+      container.addEventListener('webglcontextlost', (e) => {
+        e.preventDefault();
+        glContextLost = true;
+        document.documentElement.classList.add('gl-lost');
+      }, false);
+      container.addEventListener('webglcontextrestored', () => {
+        glContextLost = false;
+        document.documentElement.classList.remove('gl-lost');
+        try {
+          if (typeof state !== 'undefined') state.qualityNative = 'mid';
+          if (typeof applyQualityTier === 'function') applyQualityTier('mid', true);
+          if (typeof handleResize === 'function') handleResize();
+        } catch (err) { /* 恢复阶段任何异常都不能再打断主流程 */ }
+      }, false);
+      window.__mochiGL = { isLost: () => glContextLost };
+
       const worldPivot = new THREE.Group();
       scene.add(worldPivot);
 
@@ -4038,7 +4061,7 @@
         if (canAdd <= 0) {
           triggerMochiDominoWave();
           if (typeof window.confetti === 'function') {
-            window.confetti({ particleCount: 55, spread: 70, colors: ['#f8ce46', '#65c47b', '#efe0c2'], origin: { y: 0.6 } });
+            confettiFire({ particleCount: 55, spread: 70, colors: ['#f8ce46', '#65c47b', '#efe0c2'], origin: { y: 0.6 } });
           }
           return;
         }
@@ -4049,7 +4072,7 @@
         }
         setTimeout(() => {
           if (typeof window.confetti === 'function') {
-            window.confetti({
+            confettiFire({
               particleCount: 48,
               spread: 66,
               colors: ['#f8ce46', '#65c47b', '#efe0c2', '#ec9e38'],
@@ -4109,12 +4132,52 @@
       }
 
       // ---- Confetti helpers (used by dblclick / poke easter-egg / gestures) ----
-      function burstConfettiAt(worldPos, count = 90) {
+      // ------------------------------------------------------------------
+      // 单实例彩带池：canvas-confetti 默认每调一次 window.confetti() 就懒建一个
+      // 全屏 <canvas>，手机上连点几下就能叠出三四层高 z-index 画布，把 WebGL 场景
+      // 盖死（表现为白屏）。这里改成 confetti.create() 绑定同一个画布，并把粒子
+      // 计算放到 Worker 线程，主线程不再被粒子模拟拖住。
+      // ------------------------------------------------------------------
+      const confettiBurst = (function () {
+        if (typeof window.confetti !== 'function' || typeof window.confetti.create !== 'function') {
+          return null;
+        }
+        try {
+          const cv = document.createElement('canvas');
+          cv.id = 'confettiLayer';
+          cv.setAttribute('aria-hidden', 'true');
+          cv.style.cssText = [
+            'position:fixed', 'inset:0', 'width:100%', 'height:100%',
+            'pointer-events:none', 'z-index:6000'
+          ].join(';');
+          (document.getElementById('stage') || document.body).appendChild(cv);
+          return window.confetti.create(cv, { resize: true, useWorker: true });
+        } catch (e) {
+          return null;
+        }
+      })();
+
+      // 全局唯一入口：有共享实例走实例，没有就退回全局函数
+      let confettiLastBigAt = 0;
+      function confettiFire(opts) {
+        const fn = confettiBurst || window.confetti;
+        if (typeof fn !== 'function') return;
+        // 同一瞬间叠太多粒子会把移动端 GPU 打爆，大爆发按 240ms 节流
+        const big = (opts && opts.particleCount >= 60);
+        const now = performance.now();
+        if (big) {
+          if (now - confettiLastBigAt < 240) return;
+          confettiLastBigAt = now;
+        }
+        try { fn(opts); } catch (e) { /* 单次失败不影响主流程 */ }
+      }
+
+      function confettiBurstAt(worldPos, count = 90) {
         if (typeof window.confetti !== 'function') return;
         const v = worldPos.clone().project(camera);
         const ox = clamp((v.x + 1) / 2, 0, 1);
         const oy = clamp((-v.y + 1) / 2, 0, 1);
-        window.confetti({
+        confettiFire({
           particleCount: count,
           spread: 78,
           startVelocity: 34,
@@ -4130,7 +4193,7 @@
         if (typeof window.confetti !== 'function') return;
         const ox = typeof x === 'number' ? x : 0.5;
         const oy = typeof y === 'number' ? y : 0.55;
-        window.confetti({
+        confettiFire({
           particleCount: Math.round(count * 0.6),
           spread: 72,
           startVelocity: 38,
@@ -4141,7 +4204,7 @@
           origin: { x: ox, y: oy }
         });
         setTimeout(() => {
-          window.confetti({
+          confettiFire({
             particleCount: count,
             spread: 120,
             startVelocity: 26,
@@ -5044,7 +5107,7 @@
             spawnStardustBurst(wp, 18, true);
             const v = wp.clone().project(camera);
             if (typeof window.confetti === 'function') {
-              window.confetti({
+              confettiFire({
                 particleCount: 44, spread: 74, startVelocity: 30, gravity: 0.85,
                 scalar: 0.9, ticks: 190,
                 colors: ['#f8ce46', '#65c47b', '#efe0c2'],
@@ -5260,7 +5323,7 @@
         postcardImg.src = latestPosterDataUrl;
         postcardModal.classList.add('open');
         if (typeof window.confetti === 'function') {
-          window.confetti({ particleCount: 42, spread: 58, origin: { y: 0.65 } });
+          confettiFire({ particleCount: 42, spread: 58, origin: { y: 0.65 } });
         }
       });
 
@@ -5369,7 +5432,7 @@
           setTimeout(() => URL.revokeObjectURL(url), 4000);
 
           if (typeof window.confetti === 'function') {
-            window.confetti({ particleCount: 36, spread: 66, startVelocity: 28, origin: { y: 0.35 }, scalar: 0.9 });
+            confettiFire({ particleCount: 36, spread: 66, startVelocity: 28, origin: { y: 0.35 }, scalar: 0.9 });
           }
           SoundEngine.playFoley('reveal');
           showGestureToast('SAVED ✦');
@@ -6199,7 +6262,7 @@
                 gestureState.lastPinchAt = now;
                 // snap: small confetti pop at cursor + speed boost to orbit
                 if (typeof window.confetti === 'function') {
-                  window.confetti({
+                  confettiFire({
                     particleCount: 34, spread: 60, startVelocity: 26, gravity: 0.8,
                     scalar: 0.85, ticks: 160,
                     colors: ['#f8ce46', '#65c47b', '#efe0c2'],
@@ -6227,7 +6290,7 @@
                   const colors = ['#f46d85', '#f8ce46', '#efe0c2', '#ffb3c6'];
                   for (let k = 0; k < 3; k++) {
                     setTimeout(() => {
-                      window.confetti({
+                      confettiFire({
                         particleCount: 60, spread: 100, startVelocity: 30, gravity: 0.62,
                         scalar: 1.1, ticks: 300, colors,
                         origin: { x: 0.5, y: 0.62 }
