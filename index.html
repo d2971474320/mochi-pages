@@ -4,6 +4,45 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>MochiTree — Spatial Soft-Body Installation</title>
+  <script>
+    /* ------------------------------------------------------------------
+       线路自适应兜底 / transport fallback
+       原因：主站托管在 GitHub Pages，国内部分网络时通时不通。
+       做法：本段在所有外部资源之前执行，只做三件事——
+       1) 记录页面是否真的起来了（主脚本会置 __mochiBooted=true）；
+       2) 起来后立刻取消定时器，绝不打扰正常使用；
+       3) 到点还没起来的，按顺序换线路重载同一份页面。
+       换线只用 ?line=n 作标记，绝不自增循环：第 n 条失败才去第 n+1 条。
+       ------------------------------------------------------------------ */
+    (function () {
+      var LINES = [
+        { key: 'origin', url: '' },
+        { key: 'gcore', url: 'https://gcore.jsdelivr.net/gh/d2971474320/mochi-pages@main/index.html' },
+        { key: 'ghproxy', url: 'https://ghproxy.net/https://raw.githubusercontent.com/d2971474320/mochi-pages/main/index.html' },
+        { key: 'ghproxy2', url: 'https://gh-proxy.com/https://raw.githubusercontent.com/d2971474320/mochi-pages/main/index.html' }
+      ];
+      var LINE_NAMES = LINES.map(function (l) { return l.key; }).join(',');
+      var params = new URLSearchParams(location.search);
+      var cur = parseInt(params.get('line') || '0', 10);
+      if (!(cur >= 0 && cur < LINES.length)) cur = 0;
+      window.__MOCHI_LINE = LINES[cur].key;
+      window.__mochiBooted = false;
+      window.__mochiLineDown = function (why) {
+        if (window.__mochiBooted) return;
+        if (cur + 1 >= LINES.length) { window.__mochiAllLinesFailed = why || 'all'; return; }
+        var next = LINES[cur + 1];
+        var q = new URLSearchParams(location.search);
+        q.set('line', String(cur + 1));
+        location.replace(next.url ? (next.url + '?' + q.toString()) : ('./index.html?' + q.toString()));
+      };
+      window.__mochiKillTimer = function () { if (window.__mochiTimer) { clearTimeout(window.__mochiTimer); window.__mochiTimer = 0; } };
+      window.__mochiTimer = setTimeout(function () { window.__mochiLineDown('timeout'); }, 9000);
+      window.addEventListener('error', function (ev) {
+        var t = ev && ev.target;
+        if (t && (t.tagName === 'SCRIPT' || t.tagName === 'LINK')) window.__mochiLineDown('asset:' + (t.src || t.href));
+      }, true);
+    })();
+  </script>
   <script src="vendor/three.min.js"></script>
   <script src="vendor/confetti.min.js"></script>
   <script defer src="vendor/hands.js"></script>
@@ -5863,6 +5902,70 @@
         plaqueHudEl.style.opacity = '1';
         // Tuck it under the toolbar on narrow screens so the title bar never covers it
         plaqueHudEl.style.top = window.innerWidth < 760 ? '62px' : '76px';
+        plaquePinFresh = true;
+      }
+
+      // ---- ④b plaque pinning: lock the DOM plate onto the crystal above the tree ----
+      // The plate is a CSS overlay, so an arrow-world-projection has to follow the tree:
+      // during the intro the camera pulls back and the apex drops far down the screen.
+      // While the default tree pose holds we track the tree tip with a camera-view offset,
+      // so the plate stays welded to the crystal; the moment the user takes control (drag,
+      // wheel, key, mode change) we release the offset and let the plate rest under the
+      // toolbar, where it can never collide with the sky.
+      let plaquePinFresh = true;
+      let plaquePinTrack = true;
+      let plaquePinY = 0;
+      let plaquePinOffset = 0;
+      let plaquePlateH = 0;
+      // Called from every user view gesture: once the visitor steers the camera themselves
+      // the plate must stop chasing the apex (otherwise it dives under the toolbar and
+      // fights the parallax), so we drop the camera offset and let the CSS rest position win.
+      function releasePlaquePin() {
+        if (!plaquePinTrack) return;
+        plaquePinTrack = false;
+        if (plaquePinOffset !== 0) {
+          plaquePinOffset = 0;
+          camera.clearViewOffset();
+          camera.updateProjectionMatrix();
+        }
+      }
+      function stepPlaquePin(dt) {
+        if (!plaqueHudEl || !plaqueMesh) return;
+        if (plaqueHudEl.style.opacity !== '1') return;
+        const w = window.innerWidth;
+        const h = window.innerHeight;
+        if (!w || !h) return;
+        if (!plaquePlateH) plaquePlateH = plaqueHudEl.offsetHeight || 84;
+        const restTop = w < 760 ? 62 : 76;
+        const restCentre = restTop + plaquePlateH * 0.5;
+
+        if (plaquePinFresh) { plaquePinTrack = true; plaquePinFresh = false; }
+        const defaultPose =
+          Math.abs(state.cameraYaw) < 0.02 &&
+          Math.abs(state.cameraPitch) < 0.02 &&
+          state.spatialMode === 'tree';
+        if (plaquePinTrack && state.userInteracted && !defaultPose && plaquePinOffset !== 0) {
+          plaquePinTrack = false;
+          camera.clearViewOffset();
+          camera.updateProjectionMatrix();
+          plaquePinOffset = 0;
+        }
+        if (!plaquePinTrack) return;
+
+        plaqueMesh.updateWorldMatrix(true, false);
+        const anchor = new THREE.Vector3(0, 7.16, 0).applyMatrix4(plaqueMesh.matrixWorld);
+        anchor.project(camera);
+        const want = (0.5 - anchor.y * 0.5) * h;
+        const target = Math.min(restCentre, want);
+        const clamped = Math.max(restTop + plaquePlateH * 0.5, target);
+        plaquePinY += (clamped - plaquePinY) * Math.min(1, dt * 9);
+        const off = Math.round((plaquePinY - restCentre) * 2) / 2;
+        if (off !== plaquePinOffset) {
+          plaquePinOffset = off;
+          if (off === 0) camera.clearViewOffset();
+          else camera.setViewOffset(w, h, 0, off, w, h);
+          camera.updateProjectionMatrix();
+        }
       }
 
       // ---- ⑪ FPS / quality HUD ----
@@ -6320,6 +6423,7 @@
             state.yaw += dx * 0.0065;
             state.yawVel = dx * 0.0022;
             state.targetPitchOffset = clamp(state.targetPitchOffset + dy * 0.004, -0.45, 0.65);
+            if (Math.abs(state.yaw) > 0.02) releasePlaquePin();
           }
           return;
         }
@@ -6653,6 +6757,7 @@
         stepUniformTweens(dt);
         stepPerfMeter(dt);
         stepSpectrumReact(dt, elapsed);
+        stepPlaquePin(dt);
         renderPerfHud(false);
 
         // ⑧ hidden-frog aura pulse (cheap: only the marked frog writes its uniform)
@@ -7025,6 +7130,20 @@
 
       animate();
       setTimeout(pulseAura, 350);
+
+      // 线路兜底：主程序真的跑起来了才点亮，熄灭换线定时器
+      window.__mochiBooted = true;
+      if (typeof window.__mochiKillTimer === 'function') window.__mochiKillTimer();
+      (function () {
+        var badge = document.getElementById('perfHud');
+        var lineName = window.__MOCHI_LINE || 'origin';
+        if (badge && lineName !== 'origin') {
+          badge.textContent = badge.textContent + ' · 线路 ' + lineName;
+        }
+        try {
+          if (lineName !== 'origin') showGestureToast('已自动切换到备用线路 · ' + lineName);
+        } catch (e) { /* toast 不可用就静默 */ }
+      })();
     })();
   </script>
 </body>
