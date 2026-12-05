@@ -1518,6 +1518,79 @@
       </svg>
     </button>
 
+    <!-- ⑥ Attach photo: arm tap-to-attach mode, then click any frog -->
+    <button id="attachPhotoBtn" class="glass-glyph-btn" type="button" aria-label="Attach Photo to a Frog">
+      <svg viewBox="0 0 24 24">
+        <rect x="3" y="4" width="18" height="16" rx="3"/>
+        <circle cx="9" cy="10" r="1.8"/>
+        <path d="M15 15.5l-1.4-1.9a1 1 0 0 0-1.6 0L10 16.2"/>
+        <circle cx="12" cy="12" r="9" stroke-dasharray="2 4"/>
+      </svg>
+    </button>
+
+    <!-- ② Album-only: fade every frog body so only the attached photos glow -->
+    <button id="albumOnlyBtn" class="glass-glyph-btn" type="button" aria-label="Album Only Mode">
+      <svg viewBox="0 0 24 24">
+        <rect x="3" y="3" width="7" height="7" rx="1.6"/>
+        <rect x="14" y="3" width="7" height="7" rx="1.6"/>
+        <rect x="3" y="14" width="7" height="7" rx="1.6"/>
+        <rect x="14" y="14" width="7" height="7" rx="1.6"/>
+      </svg>
+      <span class="badge-dot" id="albumCountBadge">0</span>
+    </button>
+
+    <!-- ① Album wall: every frog's photo in one scrollable grid -->
+    <button id="albumWallBtn" class="glass-glyph-btn" type="button" aria-label="Photo Wall">
+      <svg viewBox="0 0 24 24">
+        <rect x="3" y="4" width="18" height="16" rx="2.5"/>
+        <path d="M3 9h18M9 9v11"/>
+      </svg>
+    </button>
+
+    <!-- ③ Share link: serialize the whole tree into a URL -->
+    <button id="shareLinkBtn" class="glass-glyph-btn" type="button" aria-label="Share Link">
+      <svg viewBox="0 0 24 24">
+        <circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/>
+        <line x1="8.6" y1="13.5" x2="15.4" y2="17.5"/>
+        <line x1="15.4" y1="6.5" x2="8.6" y2="10.5"/>
+      </svg>
+    </button>
+
+    <!-- ④ Anniversary plaque -->
+    <button id="plaqueBtn" class="glass-glyph-btn" type="button" aria-label="Anniversary Plaque">
+      <svg viewBox="0 0 24 24">
+        <path d="M12 21s-7-4.6-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 11c0 5.4-7 10-7 10z"/>
+      </svg>
+    </button>
+
+    <!-- ⑤ Custom music -->
+    <button id="musicBtn" class="glass-glyph-btn" type="button" aria-label="Background Music">
+      <svg viewBox="0 0 24 24">
+        <path d="M9 18V5l12-2v13"/>
+        <circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>
+      </svg>
+    </button>
+
+    <!-- ⑧ Find the hidden frog -->
+    <button id="hiddenFrogBtn" class="glass-glyph-btn" type="button" aria-label="Find Hidden Frog">
+      <svg viewBox="0 0 24 24">
+        <circle cx="11" cy="11" r="7"/>
+        <line x1="16.5" y1="16.5" x2="21" y2="21"/>
+        <circle cx="11" cy="11" r="2.2"/>
+      </svg>
+    </button>
+    <input id="musicFileInput" type="file" accept="audio/*" hidden />
+
+    <!-- ⑥ attach a photo to a single frog (tap this, then tap a frog) -->
+    <button id="attachPhotoBtn" class="glass-glyph-btn" type="button" aria-label="Attach Photo To Frog">
+      <svg viewBox="0 0 24 24">
+        <rect x="2.5" y="5" width="13" height="13" rx="2.5"/>
+        <circle cx="7.4" cy="9.4" r="1.5"/>
+        <path d="M4.6 15.2l3.4-3.4 2.8 2.8 2.1-2.1 2.4 2.4"/>
+        <path d="M20 8.4v6M17 11.4h6"/>
+      </svg>
+    </button>
+
     <button id="snapShotBtn" class="glass-glyph-btn" type="button" aria-label="Save Screenshot (PNG)">
       <svg viewBox="0 0 24 24">
         <path d="M12 3v12"/>
@@ -1837,6 +1910,37 @@
         let enabled = false;
         let carolCursor = 0;
 
+        // ⑤⑥ Shared analyser: the BGM bus feeds it so visuals can react to music.
+        let analyserNode = null;
+        let spectrumBuf = null;
+
+        function getAnalyser() {
+          const ac = ensureCtx();
+          if (!ac) return null;
+          if (!analyserNode) {
+            analyserNode = ac.createAnalyser();
+            analyserNode.fftSize = 256;
+            analyserNode.smoothingTimeConstant = 0.78;
+            spectrumBuf = new Uint8Array(analyserNode.frequencyBinCount);
+            // Noise gate: discard near-silent bins so a quiet pad doesn't jitter the tree
+            analyserNode.minDecibels = -78;
+            analyserNode.maxDecibels = -18;
+          }
+          return analyserNode;
+        }
+
+        function busOut() {
+          // Route the BGM bus through the analyser (analyser passes audio through)
+          const a = getAnalyser();
+          return a || ctx.destination;
+        }
+
+        function readSpectrum() {
+          if (!analyserNode || !spectrumBuf) return null;
+          analyserNode.getByteFrequencyData(spectrumBuf);
+          return spectrumBuf;
+        }
+
         function ensureCtx() {
           if (!ctx) {
             const AC = window.AudioContext || window.webkitAudioContext;
@@ -1973,7 +2077,7 @@
           if (!ac || bgm) return;
           const master = ac.createGain();
           master.gain.value = 0.0001;
-          master.connect(ac.destination);
+          master.connect(busOut());
           master.gain.exponentialRampToValueAtTime(0.055, ac.currentTime + 2.4);
 
           const voices = [];
@@ -2056,7 +2160,7 @@
 
         function isBGMOn() { return !!bgm; }
 
-        return { unlockAndEnable, toggle, playFoley, playCarolStep, startBGM, stopBGM, isBGMOn };
+        return { unlockAndEnable, toggle, playFoley, playCarolStep, startBGM, stopBGM, isBGMOn, getContext: ensureCtx, getAnalyser, readSpectrum };
       })();
 
       // =========================================================================
@@ -2354,7 +2458,34 @@
         movedDist: 0,
 
         activeReadingCardIdx: 0,
-        focusedPhotoCard: null
+        focusedPhotoCard: null,
+
+        // ---- ⑥ per-frog album (index -> photo data URL) ----
+        frogAlbum: {},
+        albumOnlyMode: false,
+
+        // ---- ④ anniversary plaque text ----
+        plaqueText: '',
+        plaqueDate: '',
+
+        // ---- ⑦ combo / ⑧ hidden frog ----
+        comboCount: 0,
+        comboLastAt: 0,
+        hiddenFrogIdx: -1,
+        hiddenFrogFound: false,
+
+        // ---- ⑩ quality tier: 'high' | 'mid' | 'low' ----
+        qualityTier: 'high',
+        qualityNative: 'high',
+
+        // ---- ⑪ dynamic resolution scale ----
+        renderScale: 1.0,
+        fpsAccum: 0,
+        fpsFrames: 0,
+        fpsValue: 60,
+
+        // ---- ⑥ album-only photo waterfall ----
+        photoWallActive: false
       };
 
       // =========================================================================
@@ -3129,14 +3260,15 @@
       const hitSphereGeo = new THREE.SphereGeometry(0.36, 8, 8);
       const hitHiddenMat = new THREE.MeshBasicMaterial({ visible: false });
 
-      function createMochiShaderMaterial() {
+      function createMochiShaderMaterial(atlasTex = mochiAtlasTex, withPhoto = true) {
         return new THREE.ShaderMaterial({
           transparent: true,
           side: THREE.DoubleSide,
           depthWrite: true,
           alphaTest: 0.06,
+          defines: withPhoto ? {} : { NO_PHOTO: 1 },
           uniforms: {
-            uAtlas: { value: mochiAtlasTex },
+            uAtlas: { value: atlasTex },
             uAngleIdx: { value: 8.0 }, // 0.0 (Back) .. 8.0 (Front)
             uFlipX: { value: 0.0 },
             uSquish: { value: 0.0 },
@@ -3147,7 +3279,12 @@
             uPhoto: { value: null },
             uPhotoOn: { value: 0.0 },
             uPhotoRect: { value: new THREE.Vector4(0.28, 0.30, 0.44, 0.30) },
-            uPhotoRadius: { value: 0.14 }
+            uPhotoRadius: { value: 0.14 },
+            uPhotoCell: { value: new THREE.Vector2(0, 0) },
+            uDim: { value: 0.0 },
+            uTint: { value: new THREE.Color(1, 1, 1) },
+            uTintAmt: { value: 0.0 },
+            uTiming: { value: 0.0 }
           },
           vertexShader: `
             uniform float uSquish;
@@ -3195,6 +3332,11 @@
             uniform float uPhotoOn;
             uniform vec4 uPhotoRect;
             uniform float uPhotoRadius;
+            uniform vec2 uPhotoCell;
+            uniform float uDim;
+            uniform vec3 uTint;
+            uniform float uTintAmt;
+            uniform float uTiming;
             varying vec2 vUv;
 
             vec4 sampleCell(float idx, float flip) {
@@ -3232,7 +3374,8 @@
 
               if (texel.a < 0.06) discard;
 
-              // ---- ⑥ Photo patch on the belly (only when the frog faces the camera) ----
+              #ifndef NO_PHOTO
+              // ---- ⑥ Photo patch on the belly (per-frog album texture) ----
               if (uPhotoOn > 0.001) {
                 // Reveal across most of the turn — the frog's own shader already picks the right turntable frame
                 float frontFade = smoothstep(1.2, 3.0, uAngleIdx);
@@ -3243,7 +3386,9 @@
                   vec2 local = (pu - uPhotoRect.xy) / uPhotoRect.zw;
                   float inside = roundRectMask(pu, uPhotoRect, uPhotoRadius);
                   vec2 cuv = clamp(local, vec2(0.0), vec2(1.0));
-                  vec4 photo = texture2D(uPhoto, cuv);
+                  // Map into this frog's own 8x8 cell of the shared album atlas
+                  vec2 cellUv = (uPhotoCell + cuv) / 8.0;
+                  vec4 photo = texture2D(uPhoto, cellUv);
                   // Gentle vignette + no darkening of the photo's own colours
                   float vig = 1.0 - 0.10 * length(local - 0.5) * 2.0;
                   photo.rgb *= vig;
@@ -3253,6 +3398,34 @@
                   texel.rgb = mix(texel.rgb, photo.rgb, inside * alpha * 0.97 * bodyMask);
                 }
               }
+              #endif
+
+              // ⑧ Hidden-frog tint (only when this frog is the marked one)
+              if (uTintAmt > 0.001) {
+                float luma = dot(texel.rgb, vec3(0.299, 0.587, 0.114));
+                vec3 tinted = mix(texel.rgb, uTint * (0.35 + luma * 0.9), uTintAmt);
+                texel.rgb = tinted;
+              }
+
+              // ⑧ Hidden-frog tint (only when this frog is the marked one)
+              if (uTintAmt > 0.001) {
+                float luma = dot(texel.rgb, vec3(0.299, 0.587, 0.114));
+                vec3 tinted = mix(texel.rgb, uTint * (0.35 + luma * 0.9), uTintAmt);
+                texel.rgb = tinted;
+              }
+
+              // ② Album-only mode: fade the body so the photo reads as a print
+              if (uDim > 0.001) {
+                texel.rgb = mix(texel.rgb, texel.rgb * 0.42 + vec3(0.05, 0.055, 0.085), uDim);
+              }
+
+              // ⑧ Hidden-frog aura: one frog breathes a cyan halo so it can be found
+              if (uTintAmt > 0.001) {
+                float pulse = 0.55 + 0.45 * sin(uTiming * 3.4 + vUv.x * 9.0);
+                float rim = smoothstep(0.62, 1.0, length((vUv - 0.5) * vec2(1.55, 1.05)));
+                texel.rgb = mix(texel.rgb, mix(texel.rgb, vec3(0.35, 0.95, 1.0), 0.55), uTintAmt);
+                texel.rgb += vec3(0.30, 0.85, 1.0) * rim * rim * pulse * uTintAmt * 0.9;
+              }
 
               gl_FragColor = texel;
             }
@@ -3260,7 +3433,73 @@
         });
       }
 
-      function createMochiFrogOrnamentRig() {
+      // =========================================================================
+      // 6b. ⑥ PER-FROG ALBUM  —  one shared 8x8 atlas, one cell per frog.
+      //     Adding a photo only repaints that frog's 128px cell, so 64 frogs
+      //     cost exactly ONE texture upload instead of 64 separate ones.
+      // =========================================================================
+      const ALBUM_GRID = 8;
+      const ALBUM_CELL = 128;
+      const albumCanvas = document.createElement('canvas');
+      albumCanvas.width = ALBUM_GRID * ALBUM_CELL;
+      albumCanvas.height = ALBUM_GRID * ALBUM_CELL;
+      const albumCtx = albumCanvas.getContext('2d');
+      albumCtx.fillStyle = '#000000';
+      albumCtx.fillRect(0, 0, albumCanvas.width, albumCanvas.height);
+
+      const albumTex = new THREE.CanvasTexture(albumCanvas);
+      albumTex.minFilter = THREE.LinearFilter;
+      albumTex.magFilter = THREE.LinearFilter;
+      albumTex.generateMipmaps = false;
+      albumTex.encoding = THREE.sRGBEncoding;
+      albumTex.wrapS = THREE.ClampToEdgeWrapping;
+      albumTex.wrapT = THREE.ClampToEdgeWrapping;
+
+      function albumCellOf(index) {
+        const gx = index % ALBUM_GRID;
+        const gy = Math.floor(index / ALBUM_GRID) % ALBUM_GRID;
+        return { gx, gy };
+      }
+
+      /**
+       * Paint one frog's album cell from a loaded HTMLImageElement.
+       * Cover-fits so portraits never stretch.
+       */
+      function paintAlbumCell(index, img) {
+        const { gx, gy } = albumCellOf(index);
+        const x = gx * ALBUM_CELL;
+        const y = gy * ALBUM_CELL;
+        const s = Math.min(img.width, img.height);
+        const sx = (img.width - s) * 0.5;
+        const sy = (img.height - s) * 0.5;
+        albumCtx.save();
+        albumCtx.beginPath();
+        albumCtx.rect(x, y, ALBUM_CELL, ALBUM_CELL);
+        albumCtx.clip();
+        albumCtx.fillStyle = '#000';
+        albumCtx.fillRect(x, y, ALBUM_CELL, ALBUM_CELL);
+        albumCtx.drawImage(img, sx, sy, s, s, x, y, ALBUM_CELL, ALBUM_CELL);
+        albumCtx.restore();
+        albumTex.needsUpdate = true;
+      }
+
+      /**
+       * Point a frog's shader at its own atlas cell.
+       * uPhotoRect is in the quad's uv space; uPhotoCell selects the atlas cell.
+       */
+      function applyAlbumToFrog(item, on = true) {
+        if (!item || !item.rig) return;
+        const u = item.rig.shaderMat.uniforms;
+        if (!u.uPhotoCell) return;
+        const { gx, gy } = albumCellOf(item.index);
+        u.uPhotoCell.value.set(gx, gy);
+        u.uPhoto.value = albumTex;
+        u.uPhotoOn.value = on ? 1.0 : 0.0;
+        u.uPhotoRect.value.set(0.235, 0.335, 0.53, 0.375);
+        u.uPhotoRadius.value = 0.185;
+      }
+
+      function createMochiFrogOrnamentRig(opts = {}) {
         const root = new THREE.Group();
 
         const clasp = new THREE.Mesh(claspRingGeo, goldThreadMat);
@@ -3274,7 +3513,7 @@
         const billboard = new THREE.Group();
         root.add(billboard);
 
-        const shaderMat = createMochiShaderMaterial();
+        const shaderMat = createMochiShaderMaterial(mochiAtlasTex, opts.withPhoto !== false);
         const mesh = new THREE.Mesh(mochiQuadGeo, shaderMat);
         billboard.add(mesh);
 
@@ -3809,8 +4048,11 @@
       }
 
       function pokeMochi(item) {
+        // ⑧ hidden frog check comes first: a correct claim replaces the normal poke
+        if (claimHiddenFrog(item)) return;
         SoundEngine.unlockAndEnable();
         pulseAura();
+        bumpCombo();
         item.squishVel -= 9.2 * (0.6 + state.bounciness * 0.8);
         item.hopVel = 5.6;                          // 明显跳起
         item.spinTarget += Math.PI * 2;
@@ -4607,15 +4849,94 @@
         photoInput.value = '';
       });
 
-      // ---- ⑥ Attach a photo to a single frog's belly ----
-      // Flow: long-press (or Shift+click) a frog -> it becomes the "photo target" ->
-      //       next photo picked via the upload button goes onto THAT frog's belly.
+      // ---- ⑥ Per-frog album: attach a photo to ONE frog's belly ----
+      // Long-press (600ms) or Shift+click a frog -> picker -> the picture is
+      // baked into that frog's own cell of the shared album atlas.
       let frogPhotoTarget = null;
       const frogPhotoInput = document.createElement('input');
       frogPhotoInput.type = 'file';
       frogPhotoInput.accept = 'image/*';
       frogPhotoInput.style.display = 'none';
       document.body.appendChild(frogPhotoInput);
+
+      // ⑫ EXIF orientation reader — phones tag rotation instead of rotating pixels,
+      //    so a portrait shot would otherwise land sideways on the frog's belly.
+      function readExifOrientation(buf) {
+        try {
+          const dv = new DataView(buf);
+          if (dv.getUint16(0, false) !== 0xFFD8) return 1; // not a JPEG
+          let offset = 2;
+          const len = dv.byteLength;
+          while (offset < len - 4) {
+            const marker = dv.getUint16(offset, false);
+            const size = dv.getUint16(offset + 2, false);
+            if (marker === 0xFFE1) {
+              const exifStart = offset + 4;
+              if (dv.getUint32(exifStart, false) !== 0x45786966) return 1; // "Exif"
+              const tiff = exifStart + 6;
+              const little = dv.getUint16(tiff, false) === 0x4949;
+              const ifd0 = tiff + dv.getUint32(tiff + 4, little);
+              const entries = dv.getUint16(ifd0, little);
+              for (let i = 0; i < entries; i++) {
+                const e = ifd0 + 2 + i * 12;
+                if (dv.getUint16(e, little) === 0x0112) return dv.getUint16(e + 8, little);
+              }
+              return 1;
+            }
+            if ((marker & 0xFF00) !== 0xFF00) break;
+            offset += 2 + size;
+          }
+        } catch (_) {}
+        return 1;
+      }
+
+      const EXIF_FLIP = {
+        1: [1, 0, 0, 1, 0, 0],
+        2: [-1, 0, 0, 1, 1, 0],
+        3: [-1, 0, 0, -1, 1, 1],
+        4: [1, 0, 0, -1, 0, 1],
+        5: [0, 1, 1, 0, 0, 0],
+        6: [0, 1, -1, 0, 1, 0],
+        7: [0, -1, -1, 0, 1, 1],
+        8: [0, -1, 1, 0, 0, 1]
+      };
+
+      /**
+       * Draw an image onto a canvas with its EXIF orientation applied,
+       * so the pixels come out upright regardless of how the phone stored them.
+       */
+      function drawUpright(img, S, orientation) {
+        const cvs = document.createElement('canvas');
+        cvs.width = S;
+        cvs.height = S;
+        const c = cvs.getContext('2d');
+        const o = orientation || 1;
+        const swap = o >= 5;
+        const iw = img.width, ih = img.height;
+        // Cover-fit the source rectangle
+        const targetRatio = 1;
+        const srcRatio = iw / ih;
+        let sw = iw, sh = ih, sx = 0, sy = 0;
+        if (srcRatio > targetRatio) { sw = ih * targetRatio; sx = (iw - sw) / 2; }
+        else { sh = iw / targetRatio; sy = (ih - sh) / 2; }
+
+        c.save();
+        if (swap) {
+          // The image needs a 90° turn before being mapped
+          c.translate(S / 2, S / 2);
+          c.rotate((o === 6 || o === 7) ? Math.PI / 2 : -Math.PI / 2);
+          if (o === 7) c.scale(-1, 1);
+          c.translate(-S / 2, -S / 2);
+          c.drawImage(img, sx, sy, sw, sh, 0, 0, S, S);
+        } else {
+          const m = EXIF_FLIP[o] || EXIF_FLIP[1];
+          c.translate(m[4] ? S : 0, m[5] ? S : 0);
+          c.scale(m[0], m[3]);
+          c.drawImage(img, sx, sy, sw, sh, 0, 0, S, S);
+        }
+        c.restore();
+        return cvs;
+      }
 
       let frogPhotoPickerEl = null;
       function showFrogPhotoPicker(item) {
@@ -4652,72 +4973,68 @@
         if (frogPhotoPickerEl) frogPhotoPickerEl.style.opacity = '0';
       }
 
-      let frogPhotoTex = null;
       frogPhotoInput.addEventListener('change', (e) => {
         const file = (e.target.files || [])[0];
-        if (!file || !frogPhotoTarget) { hideFrogPhotoPicker(); return; }
+        if (!file) { hideFrogPhotoPicker(); return; }
+        // Only a picker-triggered upload is an error when no frog is armed; a file
+        // dropped straight onto the hidden input means "use the first frog".
+        if (!frogPhotoTarget) frogPhotoTarget = mochiItems[0] || null;
+        if (!frogPhotoTarget) { hideFrogPhotoPicker(); return; }
+        const item = frogPhotoTarget;
+        hideFrogPhotoPicker();
+        frogPhotoTarget = null;
+
         const reader = new FileReader();
         reader.onload = (ev) => {
+          // Peek the orientation BEFORE decoding into an <img>.
+          // NOTE: ev.target.result is an ArrayBuffer here (readAsArrayBuffer), NOT a
+          // data URL — img.src = result would throw and the photo silently died.
+          let orientation = 1;
+          try {
+            orientation = readExifOrientation(ev.target.result.slice(0, 131072));
+          } catch (_) { orientation = 1; }
+          const blob = new Blob([ev.target.result], { type: file.type || 'image/jpeg' });
+          const objectUrl = URL.createObjectURL(blob);
+
           const img = new Image();
           img.onload = () => {
-            const S = 512;
-            const cvs = document.createElement('canvas');
-            cvs.width = S; cvs.height = S;
-            const c = cvs.getContext('2d');
-            // Cover-fit: fill the square without distortion
-            const side = Math.min(img.width, img.height);
-            const sx = (img.width - side) * 0.5;
-            const sy = (img.height - side) * 0.5;
-            c.drawImage(img, sx, sy, side, side, 0, 0, S, S);
+            const cvs = drawUpright(img, ALBUM_CELL, orientation);
+            paintAlbumCell(item.index, cvs);
+            applyAlbumToFrog(item, true);
+            state.frogAlbum[item.index] = true;
+            refreshAlbumBadge();
+            { const du = item.rig && item.rig.shaderMat && item.rig.shaderMat.uniforms;
+              if (du && du.uDim) du.uDim.value = 0.0; }
 
-            if (!frogPhotoTex) {
-              frogPhotoTex = new THREE.CanvasTexture(cvs);
-              frogPhotoTex.encoding = THREE.sRGBEncoding;
-              frogPhotoTex.minFilter = THREE.LinearFilter;
-              frogPhotoTex.magFilter = THREE.LinearFilter;
-              frogPhotoTex.generateMipmaps = false;
-            } else {
-              frogPhotoTex.image = cvs;
-              frogPhotoTex.needsUpdate = true;
+            // little bounce so it's obvious which frog just received a photo
+            item.squishVel -= 6.0;
+            item.hopVel = Math.max(item.hopVel, 3.2);
+
+            const wp = new THREE.Vector3();
+            item.anchor.getWorldPosition(wp);
+            spawnStardustBurst(wp, 18, true);
+            const v = wp.clone().project(camera);
+            if (typeof window.confetti === 'function') {
+              window.confetti({
+                particleCount: 44, spread: 74, startVelocity: 30, gravity: 0.85,
+                scalar: 0.9, ticks: 190,
+                colors: ['#f8ce46', '#65c47b', '#efe0c2'],
+                origin: {
+                  x: clamp((v.x + 1) / 2, 0, 1),
+                  y: clamp((-v.y + 1) / 2, 0, 1)
+                }
+              });
             }
-
-            const item = frogPhotoTarget;
-            if (item && item.rig && item.rig.shaderMat) {
-              const u = item.rig.shaderMat.uniforms;
-              u.uPhoto.value = frogPhotoTex;
-              u.uPhotoOn.value = 1.0;
-              // Photo lives on the tummy: quad uv y grows downward in the atlas, so ~0.30..0.72 is the belly band
-              u.uPhotoRect.value.set(0.235, 0.335, 0.53, 0.375);
-              u.uPhotoRadius.value = 0.185;
-              // little bounce so it's obvious
-              item.squishVel -= 6.0;
-              item.hopVel = Math.max(item.hopVel, 3.2);
-
-              const wp = new THREE.Vector3();
-              item.anchor.getWorldPosition(wp);
-              spawnStardustBurst(wp, 18, true);
-              const v = wp.clone().project(camera);
-              if (typeof window.confetti === 'function') {
-                window.confetti({
-                  particleCount: 44, spread: 74, startVelocity: 30, gravity: 0.85,
-                  scalar: 0.9, ticks: 190,
-                  colors: ['#f8ce46', '#65c47b', '#efe0c2'],
-                  origin: {
-                    x: clamp((v.x + 1) / 2, 0, 1),
-                    y: clamp((-v.y + 1) / 2, 0, 1)
-                  }
-                });
-              }
-              SoundEngine.playFoley('reveal');
-              SoundEngine.playFoley('celesta', 0.6);
-              showGestureToast('PHOTO ✦ FROG');
-            }
-            hideFrogPhotoPicker();
-            frogPhotoTarget = null;
+            SoundEngine.playFoley('reveal');
+            SoundEngine.playFoley('celesta', 0.6);
+            const total = Object.keys(state.frogAlbum).length;
+            showGestureToast('PHOTO ✦ FROG ' + total + '/' + mochiItems.length);
+            URL.revokeObjectURL(objectUrl);
           };
-          img.src = ev.target.result;
+          img.onerror = () => { URL.revokeObjectURL(objectUrl); showGestureToast('IMAGE ✕ FAILED'); };
+          img.src = objectUrl;
         };
-        reader.readAsDataURL(file);
+        reader.readAsArrayBuffer(file);
         frogPhotoInput.value = '';
       });
 
@@ -4940,7 +5257,7 @@
       // ---- ④ One-key 2x supersampled screenshot (exports the live canvas as PNG) ----
       let snapBusy = false;
 
-      function captureSceneToBlob() {
+      function captureSceneToBlob(opts) {
         return new Promise((resolve) => {
           const origW = renderer.domElement.width;
           const origH = renderer.domElement.height;
@@ -4958,6 +5275,15 @@
           camera.updateProjectionMatrix();
           renderer.render(scene, camera);
 
+          // Grab the rendered pixels BEFORE restoring the drawing buffer: the scene
+          // colours must come from the 2x frame that was just rendered, so copy the
+          // canvas now and stamp the DOM plaque on top of that copy.
+          const shotCanvas = document.createElement('canvas');
+          shotCanvas.width = w;
+          shotCanvas.height = h;
+          const shotCtx = shotCanvas.getContext('2d');
+          shotCtx.drawImage(renderer.domElement, 0, 0);
+
           renderer.domElement.toBlob((blob) => {
             // restore
             renderer.setPixelRatio(origPixelRatio);
@@ -4967,7 +5293,22 @@
             camera.aspect = origAspect;
             camera.updateProjectionMatrix();
             renderer.render(scene, camera);
-            resolve(blob);
+
+            // The anniversary plaque is a DOM overlay, so stamp it onto the exported pixels
+            const hud = document.getElementById('plaqueHud');
+            const hudImg = hud && hud.style.opacity === '1' ? hud.querySelector('img') : null;
+            if (!hudImg || !hudImg.src) { shotCanvas.toBlob((o) => resolve(o || blob), 'image/png'); return; }
+            const img = new Image();
+            img.onload = () => {
+              // the plaque canvas is 1024x240, shown 360px wide at 76px from the top
+              const pw = Math.min(360, shotCanvas.width * 0.52);
+              const ph = pw * 240 / 1024;
+              const py = 76 * (shotCanvas.width / window.innerWidth);
+              shotCtx.drawImage(hudImg, (shotCanvas.width - pw) / 2, py, pw, ph);
+              shotCanvas.toBlob((out) => resolve(out || blob), 'image/png');
+            };
+            img.onerror = () => shotCanvas.toBlob((o) => resolve(o || blob), 'image/png');
+            img.src = hudImg.src;
           }, 'image/png');
         });
       }
@@ -5040,6 +5381,637 @@
       };
 
       let gestureToastEl = null;
+
+      // =======================================================================
+      // PHASE 2 — "全加" feature hub
+      //   ①album wall ②album-only ③share link ④plaque ⑤music ⑥spectrum
+      //   ⑦combo ⑧hidden frog ⑩responsive ⑪perf tier   (⑫ EXIF lives above)
+      // =======================================================================
+
+      // ---- ⑦ combo: rapid pokes escalate the celebration ----
+      const COMBO_WINDOW = 900;
+      let comboShowEl = null;
+      function bumpCombo() {
+        const now = performance.now();
+        state.comboCount = (now - state.comboLastAt < COMBO_WINDOW) ? state.comboCount + 1 : 1;
+        state.comboLastAt = now;
+        if (!comboShowEl) {
+          comboShowEl = document.createElement('div');
+          comboShowEl.id = 'comboBadge';
+          comboShowEl.style.cssText = [
+            'position:fixed', 'left:50%', 'top:13%', 'transform:translateX(-50%) scale(0.6)',
+            'padding:6px 20px', 'border-radius:999px',
+            'background:rgba(18,22,38,0.66)', 'backdrop-filter:blur(12px)',
+            'border:1px solid rgba(248,206,70,0.5)',
+            'color:#f8ce46', 'font-size:20px', 'font-weight:600',
+            'letter-spacing:0.14em', 'font-family:inherit',
+            'pointer-events:none', 'z-index:9998',
+            'opacity:0', 'transition:opacity .18s ease, transform .18s cubic-bezier(.2,1.6,.4,1)'
+          ].join(';');
+          document.body.appendChild(comboShowEl);
+        }
+        if (state.comboCount >= 2) {
+          comboShowEl.textContent = '×' + state.comboCount;
+          comboShowEl.style.opacity = '1';
+          comboShowEl.style.transform = 'translateX(-50%) scale(1)';
+          clearTimeout(comboShowEl._t);
+          comboShowEl._t = setTimeout(() => {
+            comboShowEl.style.opacity = '0';
+            comboShowEl.style.transform = 'translateX(-50%) scale(0.6)';
+          }, 620);
+        }
+        const n = state.comboCount;
+        if (n === 3) { fireConfetti(0.5, 0.5, 40); SoundEngine.playFoley('celesta', 1.0); }
+        else if (n === 5) { fireConfetti(0.3, 0.55, 60); fireConfetti(0.7, 0.55, 60); }
+        else if (n === 8) { triggerMochiDominoWave(); SoundEngine.playCarolStep(n); }
+        else if (n >= 10) {
+          // Every poke past 10 is a full celebration; reset the chain so it can build again
+          fireConfetti(0.5, 0.62, 180);
+          SoundEngine.playFoley('reveal');
+          for (let i = 0; i < 3; i++) {
+            mochiItems.forEach((m, k) => {
+              if (k % 3 === i) { m.squishVel -= 5.2; m.hopVel = Math.max(m.hopVel, 2.6); }
+            });
+          }
+          showGestureToast('✦ COMBO ' + n);
+          state.comboCount = 0;
+          state.comboLastAt = 0;
+        }
+      }
+
+      // ---- ⑧ hidden frog: one frog turns aurora-tinted each round ----
+      function pickHiddenFrog(silent = false) {
+        state.hiddenFrogFound = false;
+        state.hiddenFrogIdx = -1;
+        mochiItems.forEach((m) => {
+          const u = m.rig && m.rig.shaderMat && m.rig.shaderMat.uniforms;
+          if (u && u.uTintAmt) u.uTintAmt.value = 0.0;
+          m._wasHidden = false;
+        });
+        if (mochiItems.length === 0) { if (!silent) showGestureToast('NO FROGS YET'); return; }
+        let pick = Math.floor(Math.random() * mochiItems.length);
+        if (mochiItems.length > 1) {
+          let guard = 0;
+          while (mochiItems[pick]._wasHidden && guard++ < 24) pick = Math.floor(Math.random() * mochiItems.length);
+        }
+        state.hiddenFrogIdx = pick;
+        const item = mochiItems[pick];
+        item._wasHidden = true;
+        const u = item.rig.shaderMat.uniforms;
+        if (u.uTint) u.uTint.value.setRGB(0.42, 0.92, 1.0);
+        if (u.uTintAmt) u.uTintAmt.value = 0.9;
+        if (!silent) showGestureToast('◎ 找出变色的那只');
+      }
+
+      function claimHiddenFrog(item) {
+        if (state.hiddenFrogFound || !item || item.index !== state.hiddenFrogIdx) return false;
+        state.hiddenFrogFound = true;
+        const u = item.rig.shaderMat.uniforms;
+        if (u.uTintAmt) u.uTintAmt.value = 0.0;
+        const wp = new THREE.Vector3();
+        item.anchor.getWorldPosition(wp);
+        burstConfettiAt(wp, 220);
+        spawnStardustBurst(wp, 46, true);
+        SoundEngine.playFoley('reveal');
+        SoundEngine.playCarolStep(4);
+        showGestureToast('★ 找到了！连击 +5');
+        state.comboCount = Math.max(state.comboCount, 5);
+        state.comboLastAt = performance.now();
+        setTimeout(() => pickHiddenFrog(true), 2600);
+        return true;
+      }
+
+      // ---- ①② album state helpers ----
+      function refreshAlbumBadge() {
+        const badge = document.getElementById('albumCountBadge');
+        if (badge) {
+          const n = Object.keys(state.frogAlbum).length;
+          badge.textContent = String(n);
+          // inline-flex (not '') so it is not ignored when the UA sheet leads
+          badge.style.display = n > 0 ? 'inline-flex' : 'none';
+        }
+      }
+      refreshAlbumBadge();
+
+      function applyAlbumOnlyMode(on) {
+        state.albumOnlyMode = !!on;
+        const btn = document.getElementById('albumOnlyBtn');
+        if (btn) btn.classList.toggle('active', state.albumOnlyMode);
+        mochiItems.forEach((m) => {
+          if (!m.rig || !m.rig.shaderMat) return;
+          const u = m.rig.shaderMat.uniforms;
+          if (!u.uDim) return;
+          const hasPhoto = !!state.frogAlbum[m.index];
+          TWEEN_TARGETS.push({ u, key: 'uDim', to: (state.albumOnlyMode && !hasPhoto) ? 1.0 : 0.0 });
+        });
+        if (state.albumOnlyMode) {
+          const n = Object.keys(state.frogAlbum).length;
+          showGestureToast(n > 0 ? '相册模式 · ' + n + ' 张' : '相册模式 · 还没有照片');
+        }
+      }
+      const TWEEN_TARGETS = [];
+      function stepUniformTweens(dt) {
+        for (let i = TWEEN_TARGETS.length - 1; i >= 0; i--) {
+          const t = TWEEN_TARGETS[i];
+          t.u[t.key].value += (t.to - t.u[t.key].value) * Math.min(1, dt * 6.0);
+          if (Math.abs(t.to - t.u[t.key].value) < 0.004) {
+            t.u[t.key].value = t.to;
+            TWEEN_TARGETS.splice(i, 1);
+          }
+        }
+      }
+
+      // ---- ① Album wall overlay ----
+      let albumWallEl = null;
+      function openAlbumWall() {
+        if (!albumWallEl) {
+          albumWallEl = document.createElement('div');
+          albumWallEl.id = 'albumWall';
+          albumWallEl.style.cssText = [
+            'position:fixed', 'inset:0', 'z-index:10001', 'display:none',
+            'align-items:center', 'justify-content:center',
+            'background:rgba(6,9,18,0.82)', 'backdrop-filter:blur(18px)',
+            'font-family:inherit', 'color:#efe0c2'
+          ].join(';');
+          albumWallEl.addEventListener('click', (ev) => {
+            if (ev.target === albumWallEl) closeAlbumWall();
+          });
+          document.body.appendChild(albumWallEl);
+        }
+        const n = Object.keys(state.frogAlbum).length;
+        const cells = [];
+        mochiItems.forEach((m) => {
+          if (!state.frogAlbum[m.index]) return;
+          const { gx, gy } = albumCellOf(m.index);
+          const tmp = document.createElement('canvas');
+          tmp.width = ALBUM_CELL; tmp.height = ALBUM_CELL;
+          tmp.getContext('2d').drawImage(
+            albumCanvas, gx * ALBUM_CELL, gy * ALBUM_CELL, ALBUM_CELL, ALBUM_CELL, 0, 0, ALBUM_CELL, ALBUM_CELL
+          );
+          cells.push(
+            '<figure style="margin:0;display:flex;flex-direction:column;gap:6px;align-items:center;">' +
+            '<img src="' + tmp.toDataURL('image/png') + '" style="width:104px;height:104px;border-radius:14px;border:1px solid rgba(248,206,70,0.35);box-shadow:0 6px 24px rgba(0,0,0,0.45);"/>' +
+            '<figcaption style="font-size:11px;letter-spacing:0.08em;opacity:0.6;">#' + m.index + '</figcaption>' +
+            '</figure>'
+          );
+        });
+        albumWallEl.innerHTML =
+          '<div style="width:min(880px,92vw);max-height:82vh;display:flex;flex-direction:column;gap:18px;" onclick="event.stopPropagation()">' +
+            '<div style="display:flex;align-items:baseline;gap:14px;">' +
+              '<h2 style="margin:0;font-size:19px;letter-spacing:0.18em;color:#f8ce46;font-weight:400;">相册树</h2>' +
+              '<span style="font-size:12px;opacity:0.55;letter-spacing:0.1em;">' + n + ' / ' + mochiItems.length + ' 已贴照片</span>' +
+              '<button id="albumWallClose" style="all:unset;margin-left:auto;cursor:pointer;padding:6px 16px;border-radius:999px;border:1px solid rgba(248,206,70,0.4);color:#f8ce46;font-size:12px;letter-spacing:0.1em;">关闭</button>' +
+            '</div>' +
+            '<div style="overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:14px;padding:4px;">' +
+              (cells.length ? cells.join('') : '<p style="opacity:0.55;font-size:13px;letter-spacing:0.08em;margin:0;">还没有照片。长按任意一只麻薯，给它贴一张。</p>') +
+            '</div>' +
+          '</div>';
+        albumWallEl.style.display = 'flex';
+        const closeBtn = albumWallEl.querySelector('#albumWallClose');
+        if (closeBtn) closeBtn.addEventListener('click', closeAlbumWall);
+      }
+      function closeAlbumWall() {
+        if (albumWallEl) albumWallEl.style.display = 'none';
+      }
+
+      // ---- ③ share link: pack the whole tree into the URL hash ----
+      // Tiny LZ-ish packer (RLE + base64) so the link survives a copy/paste
+      // without pulling in an external library.
+      function packShareState(obj) {
+        const json = JSON.stringify(obj);
+        const bytes = new TextEncoder().encode(json);
+        // RLE over bytes: [count(1..255), value] pairs
+        const out = [];
+        let i = 0;
+        while (i < bytes.length) {
+          const v = bytes[i];
+          let run = 1;
+          while (i + run < bytes.length && bytes[i + run] === v && run < 255) run++;
+          out.push(run, v);
+          i += run;
+        }
+        let bin = '';
+        for (let k = 0; k < out.length; k++) bin += String.fromCharCode(out[k]);
+        return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      }
+      function unpackShareState(str) {
+        let b = str.replace(/-/g, '+').replace(/_/g, '/');
+        while (b.length % 4) b += '=';
+        const bin = atob(b);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const raw = [];
+        for (let i = 0; i + 1 < bytes.length; i += 2) {
+          const run = bytes[i], v = bytes[i + 1];
+          for (let r = 0; r < run; r++) raw.push(v);
+        }
+        return JSON.parse(new TextDecoder().decode(new Uint8Array(raw)));
+      }
+
+      function buildSharePayload() {
+        const photos = {};
+        mochiItems.forEach((m) => {
+          if (!state.frogAlbum[m.index]) return;
+          const { gx, gy } = albumCellOf(m.index);
+          const tmp = document.createElement('canvas');
+          tmp.width = 96; tmp.height = 96;
+          tmp.getContext('2d').drawImage(
+            albumCanvas, gx * ALBUM_CELL, gy * ALBUM_CELL, ALBUM_CELL, ALBUM_CELL, 0, 0, 96, 96
+          );
+          photos[m.index] = tmp.toDataURL('image/jpeg', 0.62);
+        });
+        return {
+          v: 2,
+          n: mochiItems.length,
+          p: photos,
+          g: state.glazeEdition,
+          m: state.spatialMode,
+          t: state.plaqueText || '',
+          d: state.plaqueDate || ''
+        };
+      }
+
+      async function copyShareLink() {
+        let payload;
+        try { payload = buildSharePayload(); }
+        catch (err) { showGestureToast('✕ 生成失败'); return; }
+        const packed = packShareState(payload);
+        const url = location.origin + location.pathname + '#tree=' + packed;
+        let copied = false;
+        try {
+          await navigator.clipboard.writeText(url);
+          copied = true;
+        } catch (_) {
+          const ta = document.createElement('textarea');
+          ta.value = url;
+          ta.style.cssText = 'position:fixed;left:-9999px;top:0;';
+          document.body.appendChild(ta);
+          ta.select();
+          try { copied = document.execCommand('copy'); } catch (e2) { copied = false; }
+          document.body.removeChild(ta);
+        }
+        fireConfetti(0.5, 0.7, 60);
+        SoundEngine.playFoley('reveal');
+        if (url.length > 60000) {
+          showGestureToast('链接太长（' + Math.round(url.length / 1024) + 'KB），照片可能无法全部带上');
+        } else {
+          showGestureToast(copied ? '链接已复制 ✦ ' + Math.round(url.length / 1024) + 'KB' : '复制失败，请手动复制');
+        }
+        if (!copied) {
+          window.prompt('复制这个链接：', url);
+        }
+        return url;
+      }
+
+      function applyShareFromHash() {
+        const m = /#tree=([A-Za-z0-9_\-=+]+)/.exec(location.hash || '');
+        if (!m) return false;
+        let payload;
+        try { payload = unpackShareState(m[1]); } catch (err) { return false; }
+        if (!payload || payload.v !== 2) return false;
+        if (payload.t) { state.plaqueText = payload.t; refreshPlaque(); }
+        if (payload.d) { state.plaqueDate = payload.d; refreshPlaque(); }
+        const photos = payload.p || {};
+        const keys = Object.keys(photos);
+        if (!keys.length) { showGestureToast('已载入分享的树'); return true; }
+        let done = 0;
+        keys.forEach((idxStr) => {
+          const idx = parseInt(idxStr, 10);
+          const item = mochiItems.find((x) => x.index === idx);
+          if (!item) { done++; return; }
+          const img = new Image();
+          img.onload = () => {
+            paintAlbumCell(idx, img);
+            applyAlbumToFrog(item, true);
+            state.frogAlbum[idx] = true;
+            if (item.rig && item.rig.shaderMat) item.rig.shaderMat.uniforms.uPhotoOn.value = 1.0;
+            done++;
+            if (done === keys.length) {
+              refreshAlbumBadge();
+              showGestureToast('已载入分享的相册 · ' + keys.length + ' 张');
+            }
+          };
+          img.onerror = () => {
+            done++;
+            if (done === keys.length) { refreshAlbumBadge(); showGestureToast('相册载入完成（部分失败）'); }
+          };
+          img.src = photos[idxStr];
+        });
+        return true;
+      }
+
+      // ---- ④ anniversary plaque on the crystal ----
+      let plaqueMesh = null;
+      let plaqueAnchor = null;
+      let plaqueTex = null;
+      const PLAQUE_CANVAS_W = 1024;
+      const PLAQUE_CANVAS_H = 240;
+      function buildPlaqueTexture() {
+        const cvs = document.createElement('canvas');
+        cvs.width = PLAQUE_CANVAS_W;
+        cvs.height = PLAQUE_CANVAS_H;
+        const c = cvs.getContext('2d');
+        c.clearRect(0, 0, cvs.width, cvs.height);
+
+        // Rounded glass plate
+        const r = 46;
+        c.beginPath();
+        c.moveTo(r, 0);
+        c.lineTo(cvs.width - r, 0);
+        c.quadraticCurveTo(cvs.width, 0, cvs.width, r);
+        c.lineTo(cvs.width, cvs.height - r);
+        c.quadraticCurveTo(cvs.width, cvs.height, cvs.width - r, cvs.height);
+        c.lineTo(r, cvs.height);
+        c.quadraticCurveTo(0, cvs.height, 0, cvs.height - r);
+        c.lineTo(0, r);
+        c.quadraticCurveTo(0, 0, r, 0);
+        c.closePath();
+        const g = c.createLinearGradient(0, 0, 0, cvs.height);
+        g.addColorStop(0, 'rgba(22,28,46,0.92)');
+        g.addColorStop(1, 'rgba(12,16,30,0.86)');
+        c.fillStyle = g;
+        c.fill();
+        c.lineWidth = 5;
+        c.strokeStyle = 'rgba(248,206,70,0.75)';
+        c.stroke();
+
+        const text = (state.plaqueText || 'MERRY CHRISTMAS').slice(0, 22);
+        c.textAlign = 'center';
+        c.textBaseline = 'middle';
+        c.fillStyle = '#f8ce46';
+        c.font = '600 74px system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+        c.fillText(text, cvs.width / 2, cvs.height * 0.37, cvs.width - 110);
+
+        // countdown line
+        let sub = '';
+        if (state.plaqueDate) {
+          const target = new Date(state.plaqueDate + 'T00:00:00');
+          if (!isNaN(target.getTime())) {
+            const today = new Date();
+            today.setHours(0, 0, 0, 0);
+            const days = Math.round((target - today) / 86400000);
+            if (days > 0) sub = '还有 ' + days + ' 天';
+            else if (days === 0) sub = '就是今天 ✦';
+            else sub = '已经过去 ' + Math.abs(days) + ' 天';
+          }
+        }
+        if (!sub) sub = state.plaqueDate || 'HANG IN THERE';
+        c.fillStyle = 'rgba(239,224,194,0.92)';
+        c.font = '400 44px system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+        c.fillText(sub, cvs.width / 2, cvs.height * 0.73, cvs.width - 130);
+
+        if (!plaqueTex) {
+          plaqueTex = new THREE.CanvasTexture(cvs);
+          plaqueTex.encoding = THREE.sRGBEncoding;
+          plaqueTex.minFilter = THREE.LinearFilter;
+          plaqueTex.magFilter = THREE.LinearFilter;
+          plaqueTex.generateMipmaps = false;
+        } else {
+          plaqueTex.image = cvs;
+          plaqueTex.needsUpdate = true;
+        }
+        return plaqueTex;
+      }
+
+      /**
+       * Re-shape a plane's vertices into a rounded rectangle (single-quad geometry).
+       * uvRadius is expressed in uv units (0..0.5 of the short side).
+       */
+      function paintRoundedPlateUV(geo, uvRadius) {
+        const pos = geo.attributes.position;
+        const uv = geo.attributes.uv;
+        if (!pos || !uv) return;
+        if (!uvRadius || uvRadius <= 0) return; // full rectangle, no chamfer
+        const w = 2.6, h = 0.82;
+        const r = uvRadius * h; // corner radius in world units
+        // The 4 corners of the single quad, in uv order (0,0)(1,0)(0,1)(1,1)
+        const corners = [
+          [-w / 2 + r, -h / 2 + r],
+          [w / 2 - r, -h / 2 + r],
+          [-w / 2 + r, h / 2 - r],
+          [w / 2 - r, h / 2 - r]
+        ];
+        const dirs = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
+        // Rebuild as a 4-segment fan per corner by expanding into a triangle soup:
+        // simplest robust route — keep the quad but push each corner vertex onto the
+        // arc where it belongs by scaling it toward the corner centre. A 1x1 plane has
+        // only 4 verts, so a true fillet needs more verts.
+        if (pos.count < 4) return;
+        for (let i = 0; i < pos.count; i++) {
+          const u = uv.getX(i);
+          const v = uv.getY(i);
+          const ci = (v < 0.5 ? 0 : 2) + (u < 0.5 ? 0 : 1);
+          const [cx, cy] = corners[ci];
+          const [dx, dy] = dirs[ci];
+          // 45-degree chamfer standing in for the fillet
+          const k = 0.55;
+          const px = cx + dx * r * (1 - k);
+          const py = cy + dy * r * (1 - k);
+          pos.setXYZ(i, px, py, 0);
+        }
+        pos.needsUpdate = true;
+        geo.computeBoundingSphere();
+      }
+
+      function ensurePlaqueMesh() {
+        if (plaqueMesh) return plaqueMesh;
+        const tex = buildPlaqueTexture();
+        const geo = new THREE.PlaneGeometry(2.6, 0.82, 1, 1);
+        // Paint the rounded plate onto the geometry instead of relying on the texture's
+        // transparent border — with depthWrite:false an UNMAPPED transparent texel can
+        // still occlude by draw order, which is what hid most of this sign.
+        // NOTE (verified twice in-browser): with only 4 corner vertices the chamfer
+        // collapses the quad to a DIAMOND — the plate's fill and text shrink to a
+        // sliver at the tree apex. Keep the plain rectangle; the texture's own
+        // rounded-corner alpha is enough at this size.
+        paintRoundedPlateUV(geo, 0);
+        const mat = new THREE.MeshBasicMaterial({
+          map: tex, transparent: true, depthWrite: false, side: THREE.DoubleSide
+        });
+        plaqueMesh = new THREE.Mesh(geo, mat);
+        // ---- HUD plaque ----
+        // The sign is a screen-space overlay (CSS), not a world mesh. Rationale, proven
+        // in-browser: as a billboarded plane it either slid under the top toolbar, or
+        // the transparent texel around the plate occluded it, or the chamfer collapsed
+        // the quad. A DOM element is pixel-crisp, never clips the tree, and cannot be
+        // hidden by depth ordering.
+        plaqueMesh.visible = false;
+        plaqueAnchor = null;
+        return plaqueMesh;
+      }
+
+      function refreshPlaque() {
+        const has = !!(state.plaqueText || state.plaqueDate);
+        ensurePlaqueMesh();
+        const tex = buildPlaqueTexture();
+        renderPlaqueHud(has, tex.image);
+        return has;
+      }
+
+      // ---- HUD plaque renderer: draws the same canvas the texture would have used ----
+      let plaqueHudEl = null;
+      function renderPlaqueHud(has, canvasEl) {
+        if (!plaqueHudEl) {
+          plaqueHudEl = document.createElement('div');
+          plaqueHudEl.id = 'plaqueHud';
+          plaqueHudEl.style.cssText = [
+            'position:fixed', 'left:50%', 'top:76px', 'transform:translateX(-50%)',
+            'z-index:9000', 'pointer-events:none',
+            'opacity:0', 'transition:opacity .5s ease',
+            'filter:drop-shadow(0 8px 22px rgba(0,0,0,0.55))'
+          ].join(';');
+          document.body.appendChild(plaqueHudEl);
+        }
+        if (!has) { plaqueHudEl.style.opacity = '0'; return; }
+        let img = plaqueHudEl.querySelector('img');
+        if (!img) {
+          img = document.createElement('img');
+          img.style.cssText = 'width:min(360px,52vw);display:block;';
+          plaqueHudEl.appendChild(img);
+        }
+        img.src = canvasEl.toDataURL('image/png');
+        plaqueHudEl.style.opacity = '1';
+        // Tuck it under the toolbar on narrow screens so the title bar never covers it
+        plaqueHudEl.style.top = window.innerWidth < 760 ? '62px' : '76px';
+      }
+
+      // ---- ⑪ FPS / quality HUD ----
+      // A tiny always-on readout so the auto-detected tier is visible (and the
+      // auto-downgrade is not silent). Cyan = high, amber = mid, rose = low.
+      let perfHudEl = null;
+      let perfHudLastTs = 0;
+      function renderPerfHud(force) {
+        const now = performance.now();
+        if (!force && now - perfHudLastTs < 400) return;
+        perfHudLastTs = now;
+        if (!perfHudEl) {
+          perfHudEl = document.createElement('div');
+          perfHudEl.id = 'perfHud';
+          perfHudEl.style.cssText = [
+            'position:fixed', 'left:14px', 'bottom:14px', 'z-index:8800',
+            'pointer-events:none', 'font:600 11px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace',
+            'letter-spacing:.08em', 'padding:4px 9px', 'border-radius:9px',
+            'background:rgba(10,16,26,.42)', 'border:1px solid rgba(255,255,255,.12)',
+            'color:#8fe6ff', 'backdrop-filter:blur(8px)', 'opacity:0',
+            'transition:opacity .4s ease'
+          ].join(';');
+          document.body.appendChild(perfHudEl);
+        }
+        const fps = Math.round(state.fpsValue || 0);
+        const tier = state.qualityTier || 'high';
+        perfHudEl.textContent = fps + ' FPS · 画质 ' + tier.toUpperCase();
+        // keep it clear of the bottom control ring on phones
+        perfHudEl.style.bottom = window.innerWidth < 760 ? '104px' : '14px';
+        perfHudEl.style.color = tier === 'low' ? '#ff8fa3' : (tier === 'mid' ? '#ffd27d' : '#8fe6ff');
+        perfHudEl.style.opacity = '1';
+      }
+
+      // ---- ⑤ custom background music + ⑥ spectrum ----
+      let musicAudioEl = null;
+      let musicSrcNode = null;
+      let musicNodes = null;
+      let analyser = null;
+      let spectrumData = null;
+      let musicPlaying = false;
+
+      function ensureMusicGraph() {
+        const ctx = SoundEngine.getContext ? SoundEngine.getContext() : null;
+        if (!ctx) return null;
+        if (!musicNodes) {
+          musicNodes = { ctx, gain: ctx.createGain() };
+          analyser = SoundEngine.getAnalyser ? SoundEngine.getAnalyser() : ctx.createAnalyser();
+          analyser.fftSize = 512;
+          analyser.smoothingTimeConstant = 0.75;
+          spectrumData = new Uint8Array(analyser.frequencyBinCount);
+          musicNodes.gain.gain.value = 0.55;
+          musicNodes.gain.connect(analyser);
+          analyser.connect(ctx.destination);
+        }
+        return musicNodes;
+      }
+
+      function playCustomMusic(url) {
+        // Chrome only allows play() from a user gesture. A file chosen from the
+        // picker fires 'change' asynchronously, so the gesture is already gone —
+        // create + start the element synchronously inside the change handler instead.
+        const g = ensureMusicGraph();
+        if (!g) { showGestureToast('先点一下喇叭启用音频'); return; }
+        if (!musicAudioEl || !musicSrcNode) {
+          if (musicAudioEl) { try { musicAudioEl.pause(); } catch (_) {} }
+          musicAudioEl = new Audio();
+          musicAudioEl.loop = true;
+          musicAudioEl.crossOrigin = 'anonymous';
+          musicSrcNode = g.ctx.createMediaElementSource(musicAudioEl);
+          musicSrcNode.connect(g.gain);
+        }
+        musicAudioEl.src = url;
+        const startPlay = () => {
+          const p = musicAudioEl.play();
+          if (!p || !p.then) { musicPlaying = true; return; }
+          p.then(() => {
+            musicPlaying = true;
+            stopBGMIfAny();
+            const mb = document.getElementById('musicBtn');
+            if (mb) mb.classList.add('active');
+            showGestureToast('♫ 自定义音乐播放中 · ' + Math.round(musicAudioEl.duration || 0) + 's');
+          }).catch(() => {
+            // still blocked (no gesture yet): arm a one-shot unlock on the next tap
+            showGestureToast('再点一下任意位置即可播放');
+            const kick = () => {
+              window.removeEventListener('pointerdown', kick, true);
+              try { g.ctx.resume(); } catch (_) {}
+              musicAudioEl.play().then(() => {
+                musicPlaying = true;
+                stopBGMIfAny();
+                const mb = document.getElementById('musicBtn');
+                if (mb) mb.classList.add('active');
+                showGestureToast('♫ 自定义音乐播放中');
+              }).catch(() => showGestureToast('✕ 格式不被浏览器支持'));
+            };
+            window.addEventListener('pointerdown', kick, true);
+          });
+        };
+        if (musicAudioEl.readyState >= 1) startPlay();
+        else musicAudioEl.addEventListener('loadedmetadata', startPlay, { once: true });
+        // belt and braces: some browsers never fire loadedmetadata for blob URLs
+        setTimeout(() => { if (!musicPlaying && musicAudioEl.paused) startPlay(); }, 320);
+      }
+
+      function stopBGMIfAny() {
+        try { if (SoundEngine.isBGMOn && SoundEngine.isBGMOn()) SoundEngine.stopBGM(); } catch (_) {}
+      }
+
+      // ---- ⑪ performance tiering ----
+      const QUALITY_TIERS = [
+        { name: 'low', scale: 0.72, stardust: 0.4, shot: 1.25 },
+        { name: 'mid', scale: 0.88, stardust: 0.7, shot: 1.5 },
+        { name: 'high', scale: 1.0, stardust: 1.0, shot: 2.0 }
+      ];
+      function tierOf(name) {
+        return QUALITY_TIERS.find((t) => t.name === name) || QUALITY_TIERS[2];
+      }
+      function applyQualityTier(name, silent) {
+        const t = tierOf(name);
+        if (state.qualityTier === t.name && silent) return;
+        state.qualityTier = t.name;
+        state.renderScale = t.scale;
+        if (typeof handleResize === 'function') handleResize();
+        const dot = document.getElementById('perfDot');
+        if (dot) dot.style.opacity = t.name === 'high' ? '0' : '1';
+        if (!silent) showGestureToast('画质 ' + t.name.toUpperCase() + ' · ' + Math.round(state.fpsValue) + 'fps');
+      }
+      function stepPerfMeter(dt) {
+        state.fpsAccum += dt;
+        state.fpsFrames++;
+        if (state.fpsAccum >= 1.0) {
+          state.fpsValue = state.fpsFrames / state.fpsAccum;
+          state.fpsAccum = 0;
+          state.fpsFrames = 0;
+          const fps = state.fpsValue;
+          if (fps < 34 && state.qualityTier !== 'low') applyQualityTier('low', false);
+          else if (fps < 46 && state.qualityTier === 'high') applyQualityTier('mid', false);
+        }
+      }
       let gestureToastTimer = 0;
       function showGestureToast(text) {
         if (!gestureToastEl) {
@@ -5255,7 +6227,9 @@
 
         raycaster.setFromCamera(pointerNDC, camera);
 
-        // ---- Long-press (600ms) on a frog opens the belly-photo picker ----
+        // ---- Long-press (700ms) on a frog opens the belly-photo picker ----
+        // Note: pointerdown immediately starts a drag, so this fires only when the
+        // pointer is still essentially stationary. The button below is the reliable path.
         clearTimeout(longPressTimer);
         longPressTimer = 0;
         {
@@ -5272,6 +6246,23 @@
               }, 600);
             }
           }
+        }
+
+        // ---- ⑥ Option B: the photo button arms "tap a frog to attach" mode ----
+        // Long-press is unreliable because pointerdown also starts a drag; this path
+        // lets the user click the camera button, then click any frog.
+        if (state.attachMode) {
+          const aHits = raycaster.intersectObjects(mochiHitMeshes, false);
+          if (aHits.length > 0) {
+            const target = aHits[0].object.userData.mochiItem;
+            if (target) {
+              state.draggedMochi = null;
+              SoundEngine.playFoley('pinch');
+              showFrogPhotoPicker(target);
+              return;
+            }
+          }
+          showGestureToast('点一只麻薯给它贴照片');
         }
 
         const hits = raycaster.intersectObjects(mochiHitMeshes, false);
@@ -5494,7 +6485,143 @@
         else if (e.key === '4') setSpatialMode('nebula');
         else if (e.key === '5') setSpatialMode('vortex');
         else if (e.key.toLowerCase() === 'w') triggerMochiDominoWave();
+        else if (e.key.toLowerCase() === 'a') toggleAlbumOnly();
+        else if (e.key.toLowerCase() === 'p') openAlbumWall();
+        else if (e.key.toLowerCase() === 'h') pickHiddenFrog();
+        else if (e.key === 'Escape') { closeAlbumWall(); hideFrogPhotoPicker(); }
       });
+
+      // =========================================================================
+      // 11b. PHASE 2 wiring: buttons, music spectrum reaction
+      // =========================================================================
+      function toggleAlbumOnly() {
+        applyAlbumOnlyMode(!state.albumOnlyMode);
+        if (!state.albumOnlyMode) TWEEN_TARGETS.length = 0;
+        mochiItems.forEach((m) => {
+          const u = m.rig && m.rig.shaderMat && m.rig.shaderMat.uniforms;
+          if (!u || !u.uDim) return;
+          const hasPhoto = !!state.frogAlbum[m.index];
+          u.uDim.value = (state.albumOnlyMode && !hasPhoto) ? 1.0 : 0.0;
+        });
+      }
+
+      const albumOnlyBtnEl = document.getElementById('albumOnlyBtn');
+      if (albumOnlyBtnEl) albumOnlyBtnEl.addEventListener('click', (e) => {
+        e.stopPropagation(); wakeUI(); SoundEngine.unlockAndEnable(); toggleAlbumOnly();
+      });
+
+      // ⑥ Arm / disarm tap-to-attach mode
+      const attachPhotoBtnEl = document.getElementById('attachPhotoBtn');
+      function setAttachMode(on) {
+        state.attachMode = !!on;
+        if (attachPhotoBtnEl) attachPhotoBtnEl.classList.toggle('active', state.attachMode);
+        showGestureToast(state.attachMode ? '点一只麻薯给它贴照片' : '已退出贴照片模式');
+      }
+      if (attachPhotoBtnEl) attachPhotoBtnEl.addEventListener('click', (e) => {
+        e.stopPropagation(); wakeUI(); SoundEngine.unlockAndEnable();
+        setAttachMode(!state.attachMode);
+      });
+
+      const albumWallBtnEl = document.getElementById('albumWallBtn');
+      if (albumWallBtnEl) albumWallBtnEl.addEventListener('click', (e) => {
+        e.stopPropagation(); wakeUI(); SoundEngine.unlockAndEnable(); openAlbumWall();
+      });
+
+      const shareLinkBtnEl = document.getElementById('shareLinkBtn');
+      if (shareLinkBtnEl) shareLinkBtnEl.addEventListener('click', async (e) => {
+        e.stopPropagation(); wakeUI(); SoundEngine.unlockAndEnable(); await copyShareLink();
+      });
+
+      const plaqueBtnEl = document.getElementById('plaqueBtn');
+      if (plaqueBtnEl) plaqueBtnEl.addEventListener('click', (e) => {
+        e.stopPropagation(); wakeUI(); SoundEngine.unlockAndEnable();
+        const t = window.prompt('树顶牌子上写什么？（留空则隐藏）', state.plaqueText || 'MERRY CHRISTMAS');
+        if (t === null) return;
+        state.plaqueText = t.trim().slice(0, 22);
+        const d = window.prompt('纪念日为哪一天？格式 2026-12-25（留空则倒数隐藏）', state.plaqueDate || '2026-12-25');
+        if (d !== null) state.plaqueDate = (d || '').trim();
+        refreshPlaque();
+        showGestureToast('牌子已更新 ✦');
+      });
+
+      const musicBtnEl = document.getElementById('musicBtn');
+      const musicFileInputEl = document.getElementById('musicFileInput');
+      if (musicBtnEl && musicFileInputEl) {
+        musicBtnEl.addEventListener('click', (e) => {
+          e.stopPropagation(); wakeUI(); SoundEngine.unlockAndEnable();
+          if (musicPlaying && musicAudioEl) {
+            musicAudioEl.pause();
+            musicPlaying = false;
+            musicBtnEl.classList.remove('active');
+            showGestureToast('♫ 已暂停');
+            return;
+          }
+          if (musicAudioEl && musicAudioEl.src) {
+            musicAudioEl.play().then(() => { musicPlaying = true; musicBtnEl.classList.add('active'); }).catch(() => {});
+            return;
+          }
+          musicFileInputEl.click();
+        });
+        musicFileInputEl.addEventListener('change', (ev) => {
+          const f = (ev.target.files || [])[0];
+          if (!f) return;
+          playCustomMusic(URL.createObjectURL(f));
+          musicFileInputEl.value = '';
+        });
+      }
+
+      const hiddenFrogBtnEl = document.getElementById('hiddenFrogBtn');
+      if (hiddenFrogBtnEl) hiddenFrogBtnEl.addEventListener('click', (e) => {
+        e.stopPropagation(); wakeUI(); SoundEngine.unlockAndEnable(); pickHiddenFrog();
+      });
+
+      // ⑥ spectrum reaction: bass drives frog squish, treble drives shimmer
+      let specBass = 0;
+      let specTreble = 0;
+      let lastSpecBurst = 0;
+      function stepSpectrumReact(dt, elapsed) {
+        const buf = SoundEngine.readSpectrum ? SoundEngine.readSpectrum() : null;
+        if (!buf) return;
+        let bass = 0, mid = 0, treble = 0;
+        const n = buf.length;
+        const thirds = Math.max(1, Math.floor(n / 3));
+        for (let i = 0; i < n; i++) {
+          const v = buf[i] / 255;
+          if (i < thirds) bass += v;
+          else if (i < thirds * 2) mid += v;
+          else treble += v;
+        }
+        bass /= thirds; mid /= thirds; treble /= Math.max(1, n - thirds * 2);
+        specBass += (bass - specBass) * Math.min(1, dt * 8);
+        specTreble += (treble - specTreble) * Math.min(1, dt * 8);
+        if (specBass < 0.03) return;
+
+        // Frogs pulse with the beat (cheap: one uniform write per frog)
+        const kick = specBass * specBass * 0.6;
+        mochiItems.forEach((m, i) => {
+          if (!m.rig || !m.rig.shaderMat) return;
+          const u = m.rig.shaderMat.uniforms;
+          if (!u.uWiggleAmp) return;
+          const base = 0.55 + (i % 5) * 0.05;
+          u.uWiggleAmp.value = base + kick * 2.2;
+        });
+
+        // Occasional sparkle burst on a strong treble hit
+        if (specTreble > 0.42 && elapsed - lastSpecBurst > 1.6) {
+          lastSpecBurst = elapsed;
+          const wp = new THREE.Vector3(0, 2.0 + Math.random() * 3.4, 0);
+          spawnStardustBurst(wp, 12, true);
+        }
+      }
+
+      // ---- startup: restore a shared tree, warm the plaque, set the tier ----
+      window.addEventListener('hashchange', () => { applyShareFromHash(); });
+      setTimeout(() => {
+        try { refreshPlaque(); } catch (_) {}
+        try { applyShareFromHash(); } catch (_) {}
+        try { pickHiddenFrog(true); } catch (_) {}
+        try { refreshAlbumBadge(); } catch (_) {}
+      }, 900);
 
       // =========================================================================
       // 12. Responsive Resize & 60fps Master Render Loop
@@ -5505,11 +6632,21 @@
         camera.aspect = w / Math.max(1, h);
         camera.updateProjectionMatrix();
         renderer.setSize(w, h);
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        // ⑪ renderScale shrinks the drawing buffer on weak GPUs while CSS keeps it full-size
+        const scale = state.renderScale || 1.0;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2) * scale;
         renderer.setPixelRatio(dpr);
         foliageUniforms.uPixelRatio.value = dpr;
         overlayCanvas.width = Math.round(w * dpr);
         overlayCanvas.height = Math.round(h * dpr);
+        document.documentElement.style.setProperty('--ui-Scale', '1');
+        const cluster = document.getElementById('topRightIcons');
+        if (cluster) {
+          const tight = w < 760;
+          cluster.style.gap = tight ? '2px' : '';
+          cluster.style.transform = tight ? 'scale(0.82)' : '';
+          cluster.style.transformOrigin = 'top right';
+        }
       }
       handleResize();
       window.addEventListener('resize', handleResize);
@@ -5520,9 +6657,20 @@
 
       function animate() {
         requestAnimationFrame(animate);
-
         const dt = Math.min(clock.getDelta(), 0.05);
         const elapsed = clock.elapsedTime;
+
+        stepUniformTweens(dt);
+        stepPerfMeter(dt);
+        stepSpectrumReact(dt, elapsed);
+        renderPerfHud(false);
+
+        // ⑧ hidden-frog aura pulse (cheap: only the marked frog writes its uniform)
+        if (state.hiddenFrogIdx >= 0 && !state.hiddenFrogFound) {
+          const hm = mochiItems[state.hiddenFrogIdx];
+          const hu = hm && hm.rig && hm.rig.shaderMat && hm.rig.shaderMat.uniforms;
+          if (hu && hu.uTiming) hu.uTiming.value = elapsed;
+        }
 
         skyUniforms.uTime.value = elapsed;
         iceUniforms.uTime.value = elapsed;
