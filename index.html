@@ -1518,6 +1518,14 @@
       </svg>
     </button>
 
+    <button id="snapShotBtn" class="glass-glyph-btn" type="button" aria-label="Save Screenshot (PNG)">
+      <svg viewBox="0 0 24 24">
+        <path d="M12 3v12"/>
+        <path d="M7.5 10.5 12 15l4.5-4.5"/>
+        <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
+      </svg>
+    </button>
+
     <button id="soundToggle" class="glass-glyph-btn muted" type="button" aria-label="Audio">
       <svg viewBox="0 0 24 24">
         <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
@@ -1851,13 +1859,15 @@
             enabled = true;
             syncIcon();
           }
+          if (enabled) startBGM();
         }
 
         function toggle() {
           ensureCtx();
           enabled = !enabled;
           syncIcon();
-          if (enabled) playFoley('reveal');
+          if (enabled) { startBGM(); playFoley('reveal'); }
+          else { stopBGM(); }
           return enabled;
         }
 
@@ -1956,7 +1966,97 @@
           playFoley('celesta', noteIdx / PENTATONIC_HZ.length);
         }
 
-        return { unlockAndEnable, toggle, playFoley, playCarolStep };
+        // ---- Ambient BGM layer (soft evolving pad, no audio files) ----
+        let bgm = null;
+        function startBGM() {
+          const ac = ensureCtx();
+          if (!ac || bgm) return;
+          const master = ac.createGain();
+          master.gain.value = 0.0001;
+          master.connect(ac.destination);
+          master.gain.exponentialRampToValueAtTime(0.055, ac.currentTime + 2.4);
+
+          const voices = [];
+          const CHORDS = [
+            [261.63, 329.63, 392.00, 523.25],  // Cmaj
+            [220.00, 261.63, 329.63, 440.00],  // Amin
+            [174.61, 220.00, 261.63, 349.23],  // Fmaj
+            [196.00, 246.94, 293.66, 392.00]   // Gmaj
+          ];
+          let chordIdx = 0;
+
+          function makeVoice(freq, detune, gainAmt) {
+            const osc = ac.createOscillator();
+            const osc2 = ac.createOscillator();
+            const g = ac.createGain();
+            const lp = ac.createBiquadFilter();
+            lp.type = 'lowpass';
+            lp.frequency.value = 1400;
+            osc.type = 'sine';
+            osc2.type = 'triangle';
+            osc.frequency.value = freq;
+            osc2.frequency.value = freq * 2.002;
+            osc.detune.value = detune;
+            osc2.detune.value = detune;
+            g.gain.value = gainAmt;
+            osc.connect(lp);
+            osc2.connect(lp);
+            lp.connect(g);
+            g.connect(master);
+            osc.start();
+            osc2.start();
+            return { osc, osc2, g, lp, freq };
+          }
+
+          CHORDS[0].forEach((f, i) => {
+            voices.push(makeVoice(f, (i - 1.5) * 4, 0.16 / (1 + i * 0.45)));
+          });
+
+          const lfo = ac.createOscillator();
+          const lfoGain = ac.createGain();
+          lfo.frequency.value = 0.055;
+          lfoGain.gain.value = 620;
+          lfo.connect(lfoGain);
+          voices.forEach(v => lfoGain.connect(v.lp.frequency));
+          lfo.start();
+
+          const chordTimer = setInterval(() => {
+            if (!bgm) return;
+            chordIdx = (chordIdx + 1) % CHORDS.length;
+            const target = CHORDS[chordIdx];
+            voices.forEach((v, i) => {
+              const now = ac.currentTime;
+              v.osc.frequency.cancelScheduledValues(now);
+              v.osc2.frequency.cancelScheduledValues(now);
+              v.osc.frequency.exponentialRampToValueAtTime(target[i], now + 2.6);
+              v.osc2.frequency.exponentialRampToValueAtTime(target[i] * 2.002, now + 2.6);
+            });
+          }, 7200);
+
+          bgm = { master, voices, lfo, chordTimer };
+        }
+
+        function stopBGM() {
+          if (!bgm) return;
+          const ac = ctx;
+          try {
+            bgm.master.gain.cancelScheduledValues(ac.currentTime);
+            bgm.master.gain.setValueAtTime(bgm.master.gain.value, ac.currentTime);
+            bgm.master.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + 1.1);
+            clearInterval(bgm.chordTimer);
+            const ref = bgm;
+            setTimeout(() => {
+              ref.voices.forEach(v => { try { v.osc.stop(); v.osc2.stop(); } catch (_) {} });
+              try { ref.lfo.stop(); } catch (_) {}
+              try { ref.master.disconnect(); } catch (_) {}
+            }, 1300);
+          } catch (_) {}
+          bgm = null;
+        }
+
+        function isBGMOn() { return !!bgm; }
+
+        return { unlockAndEnable, toggle, playFoley, playCarolStep, startBGM, stopBGM, isBGMOn };
       })();
 
       // =========================================================================
@@ -3043,7 +3143,11 @@
             uSwayPhase: { value: 0.0 },
             uWiggleAmp: { value: 0.02 },
             uCrownPinch: { value: 0.0 },
-            uClipTopV: { value: 0.0 }
+            uClipTopV: { value: 0.0 },
+            uPhoto: { value: null },
+            uPhotoOn: { value: 0.0 },
+            uPhotoRect: { value: new THREE.Vector4(0.28, 0.30, 0.44, 0.30) },
+            uPhotoRadius: { value: 0.14 }
           },
           vertexShader: `
             uniform float uSquish;
@@ -3087,6 +3191,10 @@
             uniform float uAngleIdx;
             uniform float uFlipX;
             uniform float uClipTopV;
+            uniform sampler2D uPhoto;
+            uniform float uPhotoOn;
+            uniform vec4 uPhotoRect;
+            uniform float uPhotoRadius;
             varying vec2 vUv;
 
             vec4 sampleCell(float idx, float flip) {
@@ -3099,6 +3207,15 @@
               }
               local = clamp(local, vec2(0.004), vec2(0.996));
               return texture2D(uAtlas, (vec2(c, r) + local) / 3.0);
+            }
+
+            // Rounded-rect mask with soft edge, in normalized uv space
+            float roundRectMask(vec2 p, vec4 rect, float radius) {
+              vec2 halfSize = rect.zw * 0.5;
+              vec2 center = rect.xy + halfSize;
+              vec2 d = abs(p - center) - halfSize + vec2(radius);
+              float dist = min(max(d.x, d.y), 0.0) + length(max(d, 0.0)) - radius;
+              return 1.0 - smoothstep(-0.006, 0.006, dist);
             }
 
             void main() {
@@ -3114,6 +3231,29 @@
               vec4 texel = mix(colA, colB, frac);
 
               if (texel.a < 0.06) discard;
+
+              // ---- ⑥ Photo patch on the belly (only when the frog faces the camera) ----
+              if (uPhotoOn > 0.001) {
+                // Reveal across most of the turn — the frog's own shader already picks the right turntable frame
+                float frontFade = smoothstep(1.2, 3.0, uAngleIdx);
+                float alpha = uPhotoOn * frontFade;
+                if (alpha > 0.001) {
+                  vec2 pu = vec2(vUv.x, 1.0 - vUv.y);
+                  // local coords inside the photo rect
+                  vec2 local = (pu - uPhotoRect.xy) / uPhotoRect.zw;
+                  float inside = roundRectMask(pu, uPhotoRect, uPhotoRadius);
+                  vec2 cuv = clamp(local, vec2(0.0), vec2(1.0));
+                  vec4 photo = texture2D(uPhoto, cuv);
+                  // Gentle vignette + no darkening of the photo's own colours
+                  float vig = 1.0 - 0.10 * length(local - 0.5) * 2.0;
+                  photo.rgb *= vig;
+                  // Clip to the frog body: only paint where the frog atlas is opaque,
+                  // so the photo can never spill past the silhouette.
+                  float bodyMask = smoothstep(0.06, 0.55, colA.a);
+                  texel.rgb = mix(texel.rgb, photo.rgb, inside * alpha * 0.97 * bodyMask);
+                }
+              }
+
               gl_FragColor = texel;
             }
           `
@@ -3671,17 +3811,77 @@
       function pokeMochi(item) {
         SoundEngine.unlockAndEnable();
         pulseAura();
-        item.squishVel -= 5.6 * (0.6 + state.bounciness * 0.8);
-        item.hopVel = 2.5;
+        item.squishVel -= 9.2 * (0.6 + state.bounciness * 0.8);
+        item.hopVel = 5.6;                          // 明显跳起
         item.spinTarget += Math.PI * 2;
-        item.velZ += 3.4;
+        item.velZ += 5.4;
+        item.pokeCount = (item.pokeCount || 0) + 1;
+
+        // 落地回弹尾巴：第二次轻微余震
+        setTimeout(() => {
+          if (!item.anchor) return;
+          item.squishVel -= 2.4;
+          item.hopVel = Math.max(item.hopVel, 1.5);
+        }, 170);
 
         const wp = new THREE.Vector3();
         item.anchor.getWorldPosition(wp);
         wp.y -= 0.32;
-        spawnStardustBurst(wp, 16, Math.random() > 0.5);
+        spawnStardustBurst(wp, 16 + Math.min(18, item.pokeCount * 3), Math.random() > 0.5);
         SoundEngine.playFoley('bounce', item.hNorm);
         SoundEngine.playFoley('celesta', item.hNorm);
+
+        // 连点 3 次触发小彩带彩蛋
+        if (item.pokeCount % 3 === 0) {
+          burstConfettiAt(wp, 46);
+        }
+      }
+
+      // ---- Confetti helpers (used by dblclick / poke easter-egg / gestures) ----
+      function burstConfettiAt(worldPos, count = 90) {
+        if (typeof window.confetti !== 'function') return;
+        const v = worldPos.clone().project(camera);
+        const ox = clamp((v.x + 1) / 2, 0, 1);
+        const oy = clamp((-v.y + 1) / 2, 0, 1);
+        window.confetti({
+          particleCount: count,
+          spread: 78,
+          startVelocity: 34,
+          gravity: 0.9,
+          scalar: 0.95,
+          ticks: 220,
+          colors: ['#f8ce46', '#65c47b', '#efe0c2', '#f46d85', '#8fd6ff'],
+          origin: { x: ox, y: oy }
+        });
+      }
+
+      function fireConfetti(x, y, count = 130) {
+        if (typeof window.confetti !== 'function') return;
+        const ox = typeof x === 'number' ? x : 0.5;
+        const oy = typeof y === 'number' ? y : 0.55;
+        window.confetti({
+          particleCount: Math.round(count * 0.6),
+          spread: 72,
+          startVelocity: 38,
+          gravity: 0.92,
+          scalar: 1.0,
+          ticks: 240,
+          colors: ['#f8ce46', '#65c47b', '#efe0c2', '#f46d85'],
+          origin: { x: ox, y: oy }
+        });
+        setTimeout(() => {
+          window.confetti({
+            particleCount: count,
+            spread: 120,
+            startVelocity: 26,
+            gravity: 0.75,
+            decay: 0.9,
+            scalar: 1.15,
+            ticks: 260,
+            colors: ['#f8ce46', '#65c47b', '#efe0c2', '#8fd6ff', '#ffffff'],
+            origin: { x: ox, y: oy }
+          });
+        }, 120);
       }
 
       function syncNavigationUI() {
@@ -4407,6 +4607,120 @@
         photoInput.value = '';
       });
 
+      // ---- ⑥ Attach a photo to a single frog's belly ----
+      // Flow: long-press (or Shift+click) a frog -> it becomes the "photo target" ->
+      //       next photo picked via the upload button goes onto THAT frog's belly.
+      let frogPhotoTarget = null;
+      const frogPhotoInput = document.createElement('input');
+      frogPhotoInput.type = 'file';
+      frogPhotoInput.accept = 'image/*';
+      frogPhotoInput.style.display = 'none';
+      document.body.appendChild(frogPhotoInput);
+
+      let frogPhotoPickerEl = null;
+      function showFrogPhotoPicker(item) {
+        frogPhotoTarget = item;
+        if (!frogPhotoPickerEl) {
+          frogPhotoPickerEl = document.createElement('div');
+          frogPhotoPickerEl.id = 'frogPhotoPicker';
+          frogPhotoPickerEl.style.cssText = [
+            'position:fixed', 'left:50%', 'bottom:20%', 'transform:translateX(-50%)',
+            'display:flex', 'gap:10px', 'align-items:center',
+            'padding:10px 16px', 'border-radius:999px',
+            'background:rgba(18,22,38,0.78)', 'backdrop-filter:blur(16px)',
+            'border:1px solid rgba(248,206,70,0.42)',
+            'color:#f8ce46', 'font-size:13px', 'letter-spacing:0.1em',
+            'font-family:inherit', 'z-index:10000',
+            'opacity:0', 'transition:opacity .2s ease'
+          ].join(';');
+          frogPhotoPickerEl.innerHTML =
+            '<span>给这只麻薯贴张照片？</span>' +
+            '<button id="frogPhotoPickBtn" style="all:unset;cursor:pointer;padding:6px 14px;border-radius:999px;background:rgba(248,206,70,0.18);border:1px solid rgba(248,206,70,0.55);color:#f8ce46;font-size:12px;letter-spacing:0.08em;">选择图片</button>' +
+            '<button id="frogPhotoCancelBtn" style="all:unset;cursor:pointer;padding:6px 12px;color:rgba(255,255,255,0.6);font-size:12px;">再想想</button>';
+          document.body.appendChild(frogPhotoPickerEl);
+          frogPhotoPickerEl.querySelector('#frogPhotoPickBtn').addEventListener('click', () => {
+            frogPhotoInput.click();
+          });
+          frogPhotoPickerEl.querySelector('#frogPhotoCancelBtn').addEventListener('click', () => {
+            hideFrogPhotoPicker();
+          });
+        }
+        frogPhotoPickerEl.style.opacity = '1';
+      }
+
+      function hideFrogPhotoPicker() {
+        if (frogPhotoPickerEl) frogPhotoPickerEl.style.opacity = '0';
+      }
+
+      let frogPhotoTex = null;
+      frogPhotoInput.addEventListener('change', (e) => {
+        const file = (e.target.files || [])[0];
+        if (!file || !frogPhotoTarget) { hideFrogPhotoPicker(); return; }
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          const img = new Image();
+          img.onload = () => {
+            const S = 512;
+            const cvs = document.createElement('canvas');
+            cvs.width = S; cvs.height = S;
+            const c = cvs.getContext('2d');
+            // Cover-fit: fill the square without distortion
+            const side = Math.min(img.width, img.height);
+            const sx = (img.width - side) * 0.5;
+            const sy = (img.height - side) * 0.5;
+            c.drawImage(img, sx, sy, side, side, 0, 0, S, S);
+
+            if (!frogPhotoTex) {
+              frogPhotoTex = new THREE.CanvasTexture(cvs);
+              frogPhotoTex.encoding = THREE.sRGBEncoding;
+              frogPhotoTex.minFilter = THREE.LinearFilter;
+              frogPhotoTex.magFilter = THREE.LinearFilter;
+              frogPhotoTex.generateMipmaps = false;
+            } else {
+              frogPhotoTex.image = cvs;
+              frogPhotoTex.needsUpdate = true;
+            }
+
+            const item = frogPhotoTarget;
+            if (item && item.rig && item.rig.shaderMat) {
+              const u = item.rig.shaderMat.uniforms;
+              u.uPhoto.value = frogPhotoTex;
+              u.uPhotoOn.value = 1.0;
+              // Photo lives on the tummy: quad uv y grows downward in the atlas, so ~0.30..0.72 is the belly band
+              u.uPhotoRect.value.set(0.235, 0.335, 0.53, 0.375);
+              u.uPhotoRadius.value = 0.185;
+              // little bounce so it's obvious
+              item.squishVel -= 6.0;
+              item.hopVel = Math.max(item.hopVel, 3.2);
+
+              const wp = new THREE.Vector3();
+              item.anchor.getWorldPosition(wp);
+              spawnStardustBurst(wp, 18, true);
+              const v = wp.clone().project(camera);
+              if (typeof window.confetti === 'function') {
+                window.confetti({
+                  particleCount: 44, spread: 74, startVelocity: 30, gravity: 0.85,
+                  scalar: 0.9, ticks: 190,
+                  colors: ['#f8ce46', '#65c47b', '#efe0c2'],
+                  origin: {
+                    x: clamp((v.x + 1) / 2, 0, 1),
+                    y: clamp((-v.y + 1) / 2, 0, 1)
+                  }
+                });
+              }
+              SoundEngine.playFoley('reveal');
+              SoundEngine.playFoley('celesta', 0.6);
+              showGestureToast('PHOTO ✦ FROG');
+            }
+            hideFrogPhotoPicker();
+            frogPhotoTarget = null;
+          };
+          img.src = ev.target.result;
+        };
+        reader.readAsDataURL(file);
+        frogPhotoInput.value = '';
+      });
+
       // Minimalist Note Modals
       const cardStudioModal = document.getElementById('cardStudioModal');
       const cardStudioForm = document.getElementById('cardStudioForm');
@@ -4623,6 +4937,80 @@
         if (e.target === postcardModal) postcardModal.classList.remove('open');
       });
 
+      // ---- ④ One-key 2x supersampled screenshot (exports the live canvas as PNG) ----
+      let snapBusy = false;
+
+      function captureSceneToBlob() {
+        return new Promise((resolve) => {
+          const origW = renderer.domElement.width;
+          const origH = renderer.domElement.height;
+          const origAspect = camera.aspect;
+          const origPixelRatio = renderer.getPixelRatio();
+
+          // Supersample to 2x for a crisp export
+          const SHOT_SCALE = 2;
+          const w = Math.round(window.innerWidth * SHOT_SCALE);
+          const h = Math.round(window.innerHeight * SHOT_SCALE);
+
+          renderer.setPixelRatio(1);
+          renderer.setSize(w, h, false);
+          camera.aspect = w / h;
+          camera.updateProjectionMatrix();
+          renderer.render(scene, camera);
+
+          renderer.domElement.toBlob((blob) => {
+            // restore
+            renderer.setPixelRatio(origPixelRatio);
+            renderer.setSize(origW / origPixelRatio, origH / origPixelRatio, false);
+            renderer.setPixelRatio(origPixelRatio);
+            handleResize();
+            camera.aspect = origAspect;
+            camera.updateProjectionMatrix();
+            renderer.render(scene, camera);
+            resolve(blob);
+          }, 'image/png');
+        });
+      }
+
+      document.getElementById('snapShotBtn').addEventListener('click', async (e) => {
+        e.stopPropagation();
+        if (snapBusy) return;
+        snapBusy = true;
+        const btn = e.currentTarget;
+        btn.classList.add('active');
+        wakeUI();
+        SoundEngine.unlockAndEnable();
+        SoundEngine.playFoley('pinch');
+
+        try {
+          const blob = await captureSceneToBlob();
+          if (!blob) throw new Error('blob failed');
+          const ts = new Date();
+          const pad = (n) => String(n).padStart(2, '0');
+          const stamp = `${ts.getFullYear()}${pad(ts.getMonth() + 1)}${pad(ts.getDate())}-${pad(ts.getHours())}${pad(ts.getMinutes())}${pad(ts.getSeconds())}`;
+          const url = URL.createObjectURL(blob);
+
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `mochitree-${stamp}.png`;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          setTimeout(() => URL.revokeObjectURL(url), 4000);
+
+          if (typeof window.confetti === 'function') {
+            window.confetti({ particleCount: 36, spread: 66, startVelocity: 28, origin: { y: 0.35 }, scalar: 0.9 });
+          }
+          SoundEngine.playFoley('reveal');
+          showGestureToast('SAVED ✦');
+        } catch (err) {
+          showGestureToast('CAPTURE FAILED');
+        } finally {
+          btn.classList.remove('active');
+          snapBusy = false;
+        }
+      });
+
       // Webcam Hand-Gesture Controller
       const gestureBtn = document.getElementById('gestureToggle');
       const webcamVideo = document.getElementById('webcamVideo');
@@ -4633,6 +5021,50 @@
       let camStream = null;
       let gestureRaf = 0;
       let busyFrame = false;
+
+      // ---- ⑧ Gesture state machine (pinch / heart / swipe / fist) ----
+      const gestureState = {
+        lastTs: performance.now(),
+        missFrames: 0,
+        pinchHist: [],
+        pinchSmooth: 1.0,
+        wasPinching: false,
+        lastPinchAt: 0,
+        wasHeart: false,
+        lastHeartAt: 0,
+        lastPalmX: null,
+        palmVel: 0,
+        lastSwipeAt: 0,
+        wasFist: false,
+        lastFistAt: 0
+      };
+
+      let gestureToastEl = null;
+      let gestureToastTimer = 0;
+      function showGestureToast(text) {
+        if (!gestureToastEl) {
+          gestureToastEl = document.createElement('div');
+          gestureToastEl.id = 'gestureToast';
+          gestureToastEl.style.cssText = [
+            'position:fixed', 'left:50%', 'bottom:14%', 'transform:translateX(-50%)',
+            'padding:10px 22px', 'border-radius:999px',
+            'background:rgba(18,22,38,0.72)', 'backdrop-filter:blur(14px)',
+            'border:1px solid rgba(248,206,70,0.42)',
+            'color:#f8ce46', 'font-size:14px', 'letter-spacing:0.16em',
+            'font-family:inherit', 'pointer-events:none', 'z-index:9999',
+            'opacity:0', 'transition:opacity .22s ease, transform .22s ease'
+          ].join(';');
+          document.body.appendChild(gestureToastEl);
+        }
+        gestureToastEl.textContent = text;
+        gestureToastEl.style.opacity = '1';
+        gestureToastEl.style.transform = 'translateX(-50%) translateY(-8px)';
+        clearTimeout(gestureToastTimer);
+        gestureToastTimer = setTimeout(() => {
+          gestureToastEl.style.opacity = '0';
+          gestureToastEl.style.transform = 'translateX(-50%)';
+        }, 1200);
+      }
 
       gestureBtn.addEventListener('click', async (e) => {
         e.stopPropagation();
@@ -4667,7 +5099,8 @@
             mpHands.onResults((res) => {
               hudCtx.clearRect(0, 0, handHudCanvas.width, handHudCanvas.height);
               const lms = res && res.multiHandLandmarks;
-              if (!lms || !lms.length) return;
+              if (!lms || !lms.length) { gestureState.missFrames++; return; }
+              gestureState.missFrames = 0;
               const lm = lms[0];
               hudCtx.fillStyle = '#f8ce46';
               lm.forEach((pt) => {
@@ -4677,9 +5110,100 @@
               });
               state.pointerNormX = ((1 - lm[8].x) - 0.5) * 2;
               state.pointerNormY = -(lm[8].y - 0.5) * 2;
+
+              const d3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, (a.z || 0) - (b.z || 0));
+              const now = performance.now();
+              const dtg = Math.min(0.2, (now - gestureState.lastTs) / 1000);
+              gestureState.lastTs = now;
+
               const openSpan = Math.hypot(lm[8].x - lm[0].x, lm[8].y - lm[0].y);
+
+              // --- A. Palm open/close -> spatial mode (legacy, hysteresis added) ---
               if (openSpan > 0.36 && state.spatialMode === 'tree') setSpatialMode('nebula');
               else if (openSpan < 0.19 && state.spatialMode === 'nebula') setSpatialMode('tree');
+
+              // --- B. Pinch (thumb tip <-> index tip) -> grab-spin speed + snap confetti ---
+              const pinchDist = d3(lm[4], lm[8]);
+              gestureState.pinchHist.push(pinchDist);
+              if (gestureState.pinchHist.length > 6) gestureState.pinchHist.shift();
+              const pinchAvg = gestureState.pinchHist.reduce((a, b) => a + b, 0) / gestureState.pinchHist.length;
+              gestureState.pinchSmooth = gestureState.pinchSmooth * 0.72 + pinchAvg * 0.28;
+
+              const pinching = gestureState.pinchSmooth < 0.055;
+              if (pinching && !gestureState.wasPinching && now - gestureState.lastPinchAt > 620) {
+                gestureState.lastPinchAt = now;
+                // snap: small confetti pop at cursor + speed boost to orbit
+                if (typeof window.confetti === 'function') {
+                  window.confetti({
+                    particleCount: 34, spread: 60, startVelocity: 26, gravity: 0.8,
+                    scalar: 0.85, ticks: 160,
+                    colors: ['#f8ce46', '#65c47b', '#efe0c2'],
+                    origin: { x: (1 - lm[8].x), y: lm[8].y }
+                  });
+                }
+                state.yawVel += (Math.random() > 0.5 ? 1 : -1) * 0.028;
+                SoundEngine.unlockAndEnable();
+                SoundEngine.playFoley('pinch');
+                showGestureToast('✦ PINCH');
+              }
+              gestureState.wasPinching = pinching;
+
+              // --- C. Heart pose (thumb + index form a heart, both tips up & close) ---
+              const thumbTip = lm[4], indexTip = lm[8];
+              const heartDist = d3(thumbTip, indexTip);
+              const bothUp = thumbTip.y < lm[2].y && indexTip.y < lm[6].y;
+              const middleTip = lm[12], ringTip = lm[16];
+              const othersDown = middleTip.y > lm[10].y && ringTip.y > lm[14].y;
+              const isHeart = heartDist < 0.10 && bothUp && othersDown;
+              if (isHeart && !gestureState.wasHeart && now - gestureState.lastHeartAt > 1400) {
+                gestureState.lastHeartAt = now;
+                // global heart-shaped confetti rain
+                if (typeof window.confetti === 'function') {
+                  const colors = ['#f46d85', '#f8ce46', '#efe0c2', '#ffb3c6'];
+                  for (let k = 0; k < 3; k++) {
+                    setTimeout(() => {
+                      window.confetti({
+                        particleCount: 60, spread: 100, startVelocity: 30, gravity: 0.62,
+                        scalar: 1.1, ticks: 300, colors,
+                        origin: { x: 0.5, y: 0.62 }
+                      });
+                    }, k * 160);
+                  }
+                }
+                state.spatialMode === 'tree' ? setSpatialMode('heart') : null;
+                SoundEngine.unlockAndEnable();
+                SoundEngine.playFoley('reveal');
+                state.auroraBoost = Math.min(1.4, (state.auroraBoost || 0) + 0.8);
+                showGestureToast('♡ HEART');
+              }
+              gestureState.wasHeart = isHeart;
+
+              // --- D. Swipe left/right (palm x velocity) -> rotate tree ---
+              const px = 1 - lm[9].x;
+              if (gestureState.lastPalmX !== null) {
+                const vx = (px - gestureState.lastPalmX) / Math.max(0.008, dtg);
+                gestureState.palmVel = gestureState.palmVel * 0.6 + vx * 0.4;
+                if (Math.abs(gestureState.palmVel) > 1.5 && now - gestureState.lastSwipeAt > 900) {
+                  gestureState.lastSwipeAt = now;
+                  const dir = gestureState.palmVel > 0 ? 1 : -1;
+                  state.yawVel += dir * 0.055;
+                  triggerMochiDominoWave();
+                  showGestureToast(dir > 0 ? '» SWIPE' : '« SWIPE');
+                }
+              }
+              gestureState.lastPalmX = px;
+
+              // --- E. Fist (all fingers curled) -> dispense one mochi ---
+              const curled = [8, 12, 16, 20].every(i => lm[i].y > lm[i - 2].y);
+              const isFist = curled && openSpan < 0.30;
+              if (isFist && !gestureState.wasFist && now - gestureState.lastFistAt > 2200) {
+                gestureState.lastFistAt = now;
+                if (mochiItems.length < MAX_MOCHIS) {
+                  runAnimatedLeverDispense();
+                  showGestureToast('✊ DISPENSE');
+                }
+              }
+              gestureState.wasFist = isFist;
             });
           }
 
@@ -4709,6 +5233,7 @@
       const dragHitWorld = new THREE.Vector3();
       const cursorTrail = [];
       let lastHoveredMochi = null;
+      let longPressTimer = 0;
 
       function updateNDC(clientX, clientY) {
         pointerNDC.x = (clientX / window.innerWidth) * 2 - 1;
@@ -4730,10 +5255,36 @@
 
         raycaster.setFromCamera(pointerNDC, camera);
 
+        // ---- Long-press (600ms) on a frog opens the belly-photo picker ----
+        clearTimeout(longPressTimer);
+        longPressTimer = 0;
+        {
+          const pHits = raycaster.intersectObjects(mochiHitMeshes, false);
+          if (pHits.length > 0 && !state.sitPovActive) {
+            const candidate = pHits[0].object.userData.mochiItem;
+            if (candidate) {
+              longPressTimer = setTimeout(() => {
+                if (state.movedDist < 8 && !state.draggedMochi) {
+                  SoundEngine.unlockAndEnable();
+                  SoundEngine.playFoley('pinch');
+                  showFrogPhotoPicker(candidate);
+                }
+              }, 600);
+            }
+          }
+        }
+
         const hits = raycaster.intersectObjects(mochiHitMeshes, false);
         if (hits.length > 0 && !state.sitPovActive) {
           const picked = hits[0].object.userData.mochiItem;
           if (picked) {
+            // Shift+click -> photo picker for this frog (skip drag entirely)
+            if (e.shiftKey) {
+              SoundEngine.unlockAndEnable();
+              SoundEngine.playFoley('extract' in SoundEngine ? 'extract' : 'pinch');
+              showFrogPhotoPicker(picked);
+              return;
+            }
             state.draggedMochi = picked;
             picked.isDragged = true;
             const wp = new THREE.Vector3();
@@ -4811,6 +5362,8 @@
 
       window.addEventListener('pointerup', (e) => {
         container.classList.remove('dragging');
+        clearTimeout(longPressTimer);
+        longPressTimer = 0;
 
         if (state.draggedMochi) {
           const m = state.draggedMochi;
@@ -4893,6 +5446,41 @@
         wakeUI();
         CAMERA_LENSES[state.lensIdx].dist = clamp(CAMERA_LENSES[state.lensIdx].dist + e.deltaY * 0.005, 5.0, 16.5);
       }, { passive: false });
+
+      // ---- ② Double-click anywhere: confetti bursts AT the click point ----
+      container.addEventListener('dblclick', (e) => {
+        wakeUI();
+        SoundEngine.unlockAndEnable();
+        const nx = e.clientX / window.innerWidth;
+        const ny = e.clientY / window.innerHeight;
+
+        updateNDC(e.clientX, e.clientY);
+        raycaster.setFromCamera(pointerNDC, camera);
+        const frogHits = raycaster.intersectObjects(mochiHitMeshes, false);
+        let target = null;
+        if (frogHits.length > 0) {
+          const m = frogHits[0].object.userData.mochiItem;
+          if (m) {
+            target = new THREE.Vector3();
+            m.anchor.getWorldPosition(target);
+          }
+        }
+
+        if (target) {
+          burstConfettiAt(target, 120);
+          const it = frogHits[0].object.userData.mochiItem;
+          it.hopVel = Math.max(it.hopVel, 4.6);
+          it.squishVel -= 7.0;
+          it.spinTarget += Math.PI * 2;
+        } else {
+          fireConfetti(nx, ny, 160);
+        }
+
+        SoundEngine.playFoley('reveal');
+        SoundEngine.playFoley('celesta', 0.4 + Math.random() * 0.6);
+        state.auroraBoost = Math.min(1.2, (state.auroraBoost || 0) + 0.55);
+        pulseAura();
+      });
 
       window.addEventListener('keydown', (e) => {
         const tag = (e.target && e.target.tagName) || '';
