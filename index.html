@@ -1518,16 +1518,6 @@
       </svg>
     </button>
 
-    <!-- ⑥ Attach photo: arm tap-to-attach mode, then click any frog -->
-    <button id="attachPhotoBtn" class="glass-glyph-btn" type="button" aria-label="Attach Photo to a Frog">
-      <svg viewBox="0 0 24 24">
-        <rect x="3" y="4" width="18" height="16" rx="3"/>
-        <circle cx="9" cy="10" r="1.8"/>
-        <path d="M15 15.5l-1.4-1.9a1 1 0 0 0-1.6 0L10 16.2"/>
-        <circle cx="12" cy="12" r="9" stroke-dasharray="2 4"/>
-      </svg>
-    </button>
-
     <!-- ② Album-only: fade every frog body so only the attached photos glow -->
     <button id="albumOnlyBtn" class="glass-glyph-btn" type="button" aria-label="Album Only Mode">
       <svg viewBox="0 0 24 24">
@@ -1537,6 +1527,16 @@
         <rect x="14" y="14" width="7" height="7" rx="1.6"/>
       </svg>
       <span class="badge-dot" id="albumCountBadge">0</span>
+    </button>
+
+    <!-- ⑥ attach a photo to a single frog (tap this, then tap a frog) -->
+    <button id="attachPhotoBtn" class="glass-glyph-btn" type="button" aria-label="Attach Photo To Frog">
+      <svg viewBox="0 0 24 24">
+        <rect x="2.5" y="5" width="13" height="13" rx="2.5"/>
+        <circle cx="7.4" cy="9.4" r="1.5"/>
+        <path d="M4.6 15.2l3.4-3.4 2.8 2.8 2.1-2.1 2.4 2.4"/>
+        <path d="M20 8.4v6M17 11.4h6"/>
+      </svg>
     </button>
 
     <!-- ① Album wall: every frog's photo in one scrollable grid -->
@@ -1580,16 +1580,6 @@
       </svg>
     </button>
     <input id="musicFileInput" type="file" accept="audio/*" hidden />
-
-    <!-- ⑥ attach a photo to a single frog (tap this, then tap a frog) -->
-    <button id="attachPhotoBtn" class="glass-glyph-btn" type="button" aria-label="Attach Photo To Frog">
-      <svg viewBox="0 0 24 24">
-        <rect x="2.5" y="5" width="13" height="13" rx="2.5"/>
-        <circle cx="7.4" cy="9.4" r="1.5"/>
-        <path d="M4.6 15.2l3.4-3.4 2.8 2.8 2.1-2.1 2.4 2.4"/>
-        <path d="M20 8.4v6M17 11.4h6"/>
-      </svg>
-    </button>
 
     <button id="snapShotBtn" class="glass-glyph-btn" type="button" aria-label="Save Screenshot (PNG)">
       <svg viewBox="0 0 24 24">
